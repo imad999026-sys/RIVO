@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#070A10" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="RIVO" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <title>RIVO — Connect. Play. Belong.</title>
+    <meta
+      name="description"
+      content="CONNECT. PLAY. BELONG. Premium social voice chat, multiplayer gaming, virtual gifting, and community platform."
+    />
+    <meta property="og:title" content="RIVO — Connect. Play. Belong." />
+    <meta
+      property="og:description"
+      content="Premium social voice chat, multiplayer gaming, virtual gifting, and community platform."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      #rivo-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        background: radial-gradient(circle at 50% 35%, #0e1d38 0%, #070a10 68%);
+        transition: opacity 0.32s ease, visibility 0.32s ease;
+      }
+      #rivo-splash.rivo-splash-hidden {
+        opacity: 0;
+        visibility: hidden;
+        pointer-events: none;
+      }
+    </style>
+  </head>
+  <body class="bg-[#070A10] text-white antialiased selection:bg-[#087FFF]/30 selection:text-white">
+    <div id="rivo-splash" aria-hidden="true">
+      <img src="/icon.svg" alt="RIVO" width="84" height="84" style="border-radius: 22px; box-shadow: 0 12px 36px rgba(8,127,255,0.35);" />
+      <div style="margin-top: 16px; font-family: Outfit, sans-serif; font-weight: 700; font-size: 26px; letter-spacing: 0.14em; color: #ffffff;">RIVO</div>
+      <div style="margin-top: 4px; font-family: 'Plus Jakarta Sans', sans-serif; font-size: 11px; letter-spacing: 0.24em; color: #38b6ff; text-transform: uppercase;">Connect · Play · Belong</div>
+    </div>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

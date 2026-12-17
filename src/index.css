@@ -1,0 +1,1364 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Outfit", system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  --color-rivo-bg: #070A10;
+  --color-rivo-card: #111A28;
+  --color-rivo-elevated: #152133;
+  --color-rivo-border: #24364A;
+  --color-rivo-primary: #087FFF;
+  --color-rivo-secondary: #38B6FF;
+  --color-rivo-silver: #C7D0DA;
+  --color-rivo-muted: #91A1B5;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: #070A10;
+    color: #FFFFFF;
+    font-family: var(--font-sans);
+    letter-spacing: 0.01em;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overflow-x: hidden;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea {
+    transition-duration: 180ms;
+    transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.rivo-glass {
+  background: linear-gradient(180deg, rgba(17, 26, 40, 0.88) 0%, rgba(12, 19, 30, 0.94) 100%);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid #24364A;
+}
+
+.rivo-silver-text {
+  background: linear-gradient(135deg, #FFFFFF 0%, #C7D0DA 55%, #91A1B5 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.rivo-electric-gradient {
+  background: linear-gradient(135deg, #087FFF 0%, #38B6FF 100%);
+}
+
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+/* Profile Header Level / Charm / Family Row: single aligned row on normal phones, wraps gracefully on ultra-narrow screens */
+.profile-header-stats-row {
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
+  min-height: 36px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  margin-bottom: 10px;
+}
+
+/* Custom subtle dark scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #070A10;
+}
+::-webkit-scrollbar-thumb {
+  background: #24364A;
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #35506D;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Luxury Voice Room Interior — Compositor-Only Android-Optimized Animations */
+.rivo-gold-ring {
+  background: conic-gradient(
+    from 135deg,
+    #fff1c2 0deg,
+    #e2ae48 68deg,
+    #8f5b12 140deg,
+    #fbe094 215deg,
+    #c68928 290deg,
+    #fff1c2 360deg
+  );
+}
+
+.rivo-gold-ring-speaking {
+  background: conic-gradient(
+    from 135deg,
+    #fff9df 0deg,
+    #ffd773 72deg,
+    #d4952b 145deg,
+    #fff3c7 220deg,
+    #f0b84a 295deg,
+    #fff9df 360deg
+  );
+  box-shadow:
+    0 0 18px rgba(255, 219, 128, 0.72),
+    0 0 34px rgba(217, 152, 46, 0.44),
+    inset 0 0 8px rgba(255, 245, 204, 0.65);
+}
+
+.rivo-gold-ring-muted {
+  background: linear-gradient(
+    135deg,
+    rgba(255, 232, 168, 0.78) 0%,
+    rgba(212, 157, 57, 0.58) 48%,
+    rgba(138, 89, 20, 0.62) 78%,
+    rgba(252, 224, 150, 0.78) 100%
+  );
+  box-shadow:
+    0 0 14px rgba(232, 179, 77, 0.28),
+    inset 0 0 10px rgba(252, 227, 161, 0.16);
+}
+
+@keyframes rivoSparkleDrift {
+  0% {
+    transform: translate3d(0, 12px, 0) scale(0.65);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.85;
+  }
+  75% {
+    opacity: 0.5;
+  }
+  100% {
+    transform: translate3d(6px, -42px, 0) scale(1.1);
+    opacity: 0;
+  }
+}
+
+@keyframes rivoSpeakerGlow {
+  0% {
+    transform: scale(0.98);
+    opacity: 0.9;
+  }
+  70% {
+    transform: scale(1.22);
+    opacity: 0.18;
+  }
+  100% {
+    transform: scale(1.28);
+    opacity: 0;
+  }
+}
+
+@keyframes rivoEqBounce {
+  0%,
+  100% {
+    transform: scaleY(0.32);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes rivoHeartbeatBeat {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.92;
+  }
+  14% {
+    transform: scale(1.2);
+    opacity: 1;
+  }
+  28% {
+    transform: scale(1);
+    opacity: 0.9;
+  }
+  42% {
+    transform: scale(1.14);
+    opacity: 1;
+  }
+  70% {
+    transform: scale(1);
+    opacity: 0.88;
+  }
+}
+
+@keyframes rivoHeartbeatWave {
+  0% {
+    stroke-dashoffset: 120;
+    opacity: 0.72;
+  }
+  50% {
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 0.72;
+  }
+}
+
+.rivo-sparkle-particle {
+  animation-name: rivoSparkleDrift;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+  will-change: transform, opacity;
+}
+
+@keyframes rivoBannerMarquee {
+  0%,
+  12% {
+    transform: translate3d(0, 0, 0);
+  }
+  88%,
+  100% {
+    transform: translate3d(var(--rivo-marquee-shift, 0px), 0, 0);
+  }
+}
+
+.rivo-banner-marquee {
+  animation: rivoBannerMarquee 5.2s linear infinite alternate;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rivo-banner-marquee {
+    animation: none !important;
+    transform: none !important;
+  }
+}
+
+.rivo-speaker-halo {
+  animation: rivoSpeakerGlow 1.5s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.rivo-speaker-halo-delayed {
+  animation: rivoSpeakerGlow 1.5s cubic-bezier(0.16, 1, 0.3, 1) 0.75s infinite;
+  will-change: transform, opacity;
+}
+
+.rivo-eq-bar {
+  transform-origin: center bottom;
+  animation: rivoEqBounce 0.68s ease-in-out infinite;
+  will-change: transform;
+}
+
+.rivo-heartbeat-icon {
+  animation: rivoHeartbeatBeat 1.3s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.rivo-heartbeat-ecg {
+  stroke-dasharray: 64 56;
+  animation: rivoHeartbeatWave 2s linear infinite;
+}
+
+@keyframes rivoTabBounce {
+  0% {
+    transform: scale(0.92) translateY(2px);
+  }
+  45% {
+    transform: scale(1.2) translateY(-2px);
+  }
+  72% {
+    transform: scale(1.08) translateY(0);
+  }
+  100% {
+    transform: scale(1.12) translateY(0);
+  }
+}
+
+.rivo-tab-bounce {
+  transform: scale(1.12);
+  animation: rivoTabBounce 320ms cubic-bezier(0.22, 1.35, 0.36, 1) both;
+  will-change: transform;
+}
+
+.rivo-room-scroll::-webkit-scrollbar {
+  width: 4px;
+}
+.rivo-room-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.rivo-room-scroll::-webkit-scrollbar-thumb {
+  background: rgba(217, 164, 65, 0.32);
+  border-radius: 9999px;
+}
+
+/* VIP Metallic Gold & Luxury Animated Shine Nickname Styles */
+@keyframes rivoGoldShine {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+.rivo-vip-gold-name {
+  background-color: transparent;
+  background-image: linear-gradient(
+    110deg,
+    #b87c16 0%,
+    #f6cf6c 18%,
+    #fff7d6 34%,
+    #e5a932 50%,
+    #fff3bf 66%,
+    #d4951f 84%,
+    #b87c16 100%
+  );
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  animation: rivoGoldShine 4.2s ease-in-out infinite;
+  text-shadow: none;
+  box-shadow: none;
+  filter: none;
+}
+
+.rivo-vip-sapphire-name {
+  background-color: transparent;
+  background-image: linear-gradient(110deg, #087fff 0%, #7dd3fc 35%, #e0f2fe 52%, #38b6ff 75%, #087fff 100%);
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  animation: rivoGoldShine 4.6s ease-in-out infinite;
+  text-shadow: none;
+  box-shadow: none;
+  filter: none;
+}
+
+.rivo-vip-amethyst-name {
+  background-color: transparent;
+  background-image: linear-gradient(110deg, #9333ea 0%, #d8b4fe 35%, #faf5ff 52%, #c084fc 75%, #9333ea 100%);
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  animation: rivoGoldShine 4.6s ease-in-out infinite;
+  text-shadow: none;
+  box-shadow: none;
+  filter: none;
+}
+
+.rivo-vip-rose-name {
+  background-color: transparent;
+  background-image: linear-gradient(110deg, #db2777 0%, #f9a8d4 35%, #fff1f2 52%, #f472b6 75%, #db2777 100%);
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  animation: rivoGoldShine 4.6s ease-in-out infinite;
+  text-shadow: none;
+  box-shadow: none;
+  filter: none;
+}
+
+.rivo-vip-emerald-name {
+  background-color: transparent;
+  background-image: linear-gradient(110deg, #059669 0%, #6ee7b7 35%, #ecfdf5 52%, #34d399 75%, #059669 100%);
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  animation: rivoGoldShine 4.6s ease-in-out infinite;
+  text-shadow: none;
+  box-shadow: none;
+  filter: none;
+}
+
+/* Tiered Gift Card Lighting & Smooth Hover Elevation */
+.rivo-gift-card-basic {
+  background: linear-gradient(180deg, rgba(16, 26, 46, 0.92) 0%, rgba(10, 15, 29, 0.96) 100%);
+  box-shadow: inset 0 1px 0 rgba(56, 182, 255, 0.14), 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+
+.rivo-gift-card-intermediate {
+  background: linear-gradient(180deg, rgba(36, 18, 66, 0.92) 0%, rgba(15, 11, 34, 0.97) 100%);
+  box-shadow: inset 0 1px 0 rgba(192, 132, 252, 0.25), 0 8px 22px rgba(126, 34, 206, 0.22);
+}
+
+.rivo-gift-card-cinematic {
+  background: linear-gradient(180deg, rgba(52, 20, 74, 0.95) 0%, rgba(21, 9, 36, 0.98) 100%);
+  box-shadow: inset 0 1px 0 rgba(245, 196, 81, 0.32), 0 10px 26px rgba(245, 196, 81, 0.18);
+}
+
+/* Unified AvatarWithFrame Tiered VIP & Animated Frame Effects (transform + opacity ONLY) */
+@keyframes rivoFxGlowPulse {
+  0%,
+  100% {
+    transform: translate3d(-50%, -50%, 0) scale(0.95);
+    opacity: 0.42;
+  }
+  50% {
+    transform: translate3d(-50%, -50%, 0) scale(1.09);
+    opacity: 0.82;
+  }
+}
+
+@keyframes rivoFxSheenSweep {
+  0% {
+    transform: translate3d(-150%, 0, 0) skewX(-24deg);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.92;
+  }
+  42% {
+    transform: translate3d(170%, 0, 0) skewX(-24deg);
+    opacity: 0;
+  }
+  100% {
+    transform: translate3d(170%, 0, 0) skewX(-24deg);
+    opacity: 0;
+  }
+}
+
+@keyframes rivoFxSpinSlow {
+  0% {
+    transform: translate3d(-50%, -50%, 0) rotate(0deg);
+  }
+  100% {
+    transform: translate3d(-50%, -50%, 0) rotate(360deg);
+  }
+}
+
+@keyframes rivoFxSparkleOrbit {
+  0% {
+    transform: translate3d(-50%, -50%, 0) rotate(0deg);
+  }
+  100% {
+    transform: translate3d(-50%, -50%, 0) rotate(360deg);
+  }
+}
+
+@keyframes rivoFxSparkleTwinkle {
+  0%,
+  100% {
+    transform: scale(0.55);
+    opacity: 0.4;
+  }
+  50% {
+    transform: scale(1.22);
+    opacity: 1;
+  }
+}
+
+@keyframes rivoFxParticleRise {
+  0% {
+    transform: translate3d(0, 10%, 0) scale(0.45);
+    opacity: 0;
+  }
+  22% {
+    opacity: 0.95;
+  }
+  75% {
+    opacity: 0.65;
+  }
+  100% {
+    transform: translate3d(0, -145%, 0) scale(0.9);
+    opacity: 0;
+  }
+}
+
+@keyframes rivoFxAuraBreathe {
+  0%,
+  100% {
+    transform: translate3d(-50%, -50%, 0) scale(0.94);
+    opacity: 0.46;
+  }
+  50% {
+    transform: translate3d(-50%, -50%, 0) scale(1.13);
+    opacity: 0.88;
+  }
+}
+
+@keyframes rivoFxCrownTwinkle {
+  0%,
+  100% {
+    transform: translate3d(-50%, -50%, 0) scale(0.55) rotate(0deg);
+    opacity: 0.35;
+  }
+  50% {
+    transform: translate3d(-50%, -50%, 0) scale(1.25) rotate(45deg);
+    opacity: 1;
+  }
+}
+
+@keyframes rivoFxFrameBreathe {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.03);
+  }
+}
+
+.rivo-fx-glow-pulse {
+  animation: rivoFxGlowPulse 3s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.rivo-fx-sheen-sweep {
+  animation: rivoFxSheenSweep 4s cubic-bezier(0.25, 0.1, 0.25, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.rivo-fx-shimmer-ring {
+  animation: rivoFxSpinSlow 9s linear infinite;
+  will-change: transform;
+}
+
+.rivo-fx-sparkle-orbit {
+  animation: rivoFxSparkleOrbit 10s linear infinite;
+  will-change: transform;
+}
+
+.rivo-fx-sparkle-dot {
+  animation: rivoFxSparkleTwinkle 1.9s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.rivo-fx-particle-rise {
+  animation: rivoFxParticleRise 2.8s ease-out infinite;
+  will-change: transform, opacity;
+}
+
+.rivo-fx-aura-breathe {
+  animation: rivoFxAuraBreathe 3.2s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.rivo-fx-rays-spin {
+  animation: rivoFxSpinSlow 16s linear infinite;
+  will-change: transform;
+}
+
+.rivo-fx-crown-twinkle {
+  animation: rivoFxCrownTwinkle 2.2s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.rivo-fx-frame-breathe {
+  animation: rivoFxFrameBreathe 3.2s ease-in-out infinite;
+  will-change: transform;
+}
+
+.rivo-fx-rim-flare {
+  animation: rivoFxSpinSlow 3.6s linear infinite;
+  will-change: transform;
+}
+
+/* VIP Entrance Banner Animations (CSS Keyframes — Zero External Assets) */
+@keyframes rivoVipSwirlSweep {
+  0% {
+    transform: translate3d(-45%, 0, 0);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.95;
+  }
+  70% {
+    transform: translate3d(10%, 0, 0);
+    opacity: 0.85;
+  }
+  100% {
+    transform: translate3d(24%, 0, 0);
+    opacity: 0.35;
+  }
+}
+
+@keyframes rivoVipStreak {
+  0% {
+    transform: translate3d(-120%, 0, 0) skewX(-24deg);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate3d(340%, 0, 0) skewX(-24deg);
+    opacity: 0;
+  }
+}
+
+@keyframes rivoVipBadgeShine {
+  0% {
+    transform: translate3d(-160%, 0, 0) skewX(-22deg);
+  }
+  55%,
+  100% {
+    transform: translate3d(280%, 0, 0) skewX(-22deg);
+  }
+}
+
+@keyframes rivoVipBadgePulse {
+  0%,
+  100% {
+    transform: scale(1);
+    filter: brightness(1);
+  }
+  50% {
+    transform: scale(1.06);
+    filter: brightness(1.18);
+  }
+}
+
+@keyframes rivoVipWingLeft {
+  0%,
+  100% {
+    transform: translateY(-50%) scale(0.96) rotate(-3deg);
+    opacity: 0.85;
+  }
+  50% {
+    transform: translateY(-50%) scale(1.08) rotate(3deg);
+    opacity: 1;
+  }
+}
+
+@keyframes rivoVipWingRight {
+  0%,
+  100% {
+    transform: translateY(-50%) scale(0.96) rotate(3deg);
+    opacity: 0.85;
+  }
+  50% {
+    transform: translateY(-50%) scale(1.08) rotate(-3deg);
+    opacity: 1;
+  }
+}
+
+@keyframes rivoVipRainbowBorder {
+  0%,
+  100% {
+    filter: hue-rotate(0deg) saturate(1.1);
+  }
+  50% {
+    filter: hue-rotate(28deg) saturate(1.25);
+  }
+}
+
+.rivo-vip-swirl-sweep {
+  animation: rivoVipSwirlSweep 1.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.rivo-vip-streak {
+  animation: rivoVipStreak 1.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.rivo-vip-badge-shine {
+  animation: rivoVipBadgeShine 1.8s ease-in-out infinite;
+  will-change: transform;
+}
+
+.rivo-vip-badge-pulse {
+  animation: rivoVipBadgePulse 1.4s ease-in-out infinite;
+  will-change: transform, filter;
+}
+
+.rivo-vip-wing-left {
+  animation: rivoVipWingLeft 1.2s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.rivo-vip-wing-right {
+  animation: rivoVipWingRight 1.2s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+@keyframes rivoVipBadgePulseGpu {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.96;
+  }
+  50% {
+    transform: scale(1.07);
+    opacity: 1;
+  }
+}
+
+@keyframes rivoVipBadgeHalo {
+  0%,
+  100% {
+    transform: scale(0.95);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scale(1.22);
+    opacity: 0.9;
+  }
+}
+
+.rivo-vip-badge-pulse-gpu {
+  animation: rivoVipBadgePulseGpu 1.3s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.rivo-vip-badge-halo {
+  animation: rivoVipBadgeHalo 1.3s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.rivo-vip-rainbow-border {
+  animation: rivoVipRainbowBorder 2.4s linear infinite;
+}
+
+/* Unified 14-Emote Transparent Animations (transform + opacity only, 3s lifecycle) */
+@keyframes rivoEmoteSeatLifecycle {
+  0% {
+    transform: translate3d(0, 14px, 0) scale(0.35);
+    opacity: 0;
+  }
+  12% {
+    transform: translate3d(0, -6px, 0) scale(1.16);
+    opacity: 1;
+  }
+  20% {
+    transform: translate3d(0, 0, 0) scale(0.98);
+    opacity: 1;
+  }
+  38% {
+    transform: translate3d(0, -5px, 0) scale(1.03);
+    opacity: 1;
+  }
+  62% {
+    transform: translate3d(0, 1px, 0) scale(0.99);
+    opacity: 1;
+  }
+  82% {
+    transform: translate3d(0, -6px, 0) scale(1.02);
+    opacity: 0.96;
+  }
+  100% {
+    transform: translate3d(0, -16px, 0) scale(0.88);
+    opacity: 0;
+  }
+}
+
+@keyframes rivoEmoteFloatGentle {
+  0%, 100% {
+    transform: translate3d(0, 1px, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(0, -4px, 0) scale(1.04);
+  }
+}
+
+@keyframes rivoEmoteGlowPulse {
+  0%, 100% {
+    transform: scale(0.88);
+    opacity: 0.42;
+  }
+  50% {
+    transform: scale(1.15);
+    opacity: 0.72;
+  }
+}
+
+@keyframes rivoEmoteSparkleBurst {
+  0% {
+    transform: translate3d(0, 0, 0) scale(0.2);
+    opacity: 0;
+  }
+  25% {
+    opacity: 1;
+    transform: translate3d(0, -6px, 0) scale(1.15);
+  }
+  70% {
+    opacity: 0.8;
+    transform: translate3d(4px, -14px, 0) scale(0.85);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(7px, -22px, 0) scale(0.2);
+  }
+}
+
+@keyframes rivoEmoteResultPop {
+  0% {
+    transform: translate3d(0, 6px, 0) scale(0.4);
+    opacity: 0;
+  }
+  55% {
+    transform: translate3d(0, -2px, 0) scale(1.14);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+  }
+}
+
+.emote-seat-lifecycle {
+  animation: rivoEmoteSeatLifecycle 3s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.emote-float-gentle {
+  animation: rivoEmoteFloatGentle 2.2s ease-in-out infinite;
+  will-change: transform;
+}
+
+.emote-glow-pulse {
+  animation: rivoEmoteGlowPulse 1.5s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.emote-sparkle-1 {
+  animation: rivoEmoteSparkleBurst 1.8s ease-out 0.08s infinite;
+  will-change: transform, opacity;
+}
+
+.emote-sparkle-2 {
+  animation: rivoEmoteSparkleBurst 1.6s ease-out 0.32s infinite;
+  will-change: transform, opacity;
+}
+
+.emote-sparkle-3 {
+  animation: rivoEmoteSparkleBurst 1.9s ease-out 0.56s infinite;
+  will-change: transform, opacity;
+}
+
+.emote-result-pop {
+  animation: rivoEmoteResultPop 0.45s cubic-bezier(0.16, 1, 0.3, 1) 0.12s both;
+  will-change: transform, opacity;
+}
+
+/* 3D Glossy Room Tag Chips (Top Bar) */
+.rivo-tag-chip-3d {
+  background: linear-gradient(180deg, rgba(255, 232, 168, 0.28) 0%, rgba(217, 152, 46, 0.16) 52%, rgba(92, 46, 12, 0.36) 100%);
+  border: 1px solid rgba(253, 224, 138, 0.48);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 250, 225, 0.55),
+    inset 0 -2px 3px rgba(60, 24, 4, 0.45),
+    0 2px 6px rgba(0, 0, 0, 0.42),
+    0 0 10px rgba(245, 197, 66, 0.16);
+}
+
+/* Couple Blessing Capsule & Proposal Full-Screen Animations */
+@keyframes rivoBlessingShimmer {
+  0% { transform: translateX(-130%) skewX(-20deg); opacity: 0; }
+  30% { opacity: 0.72; }
+  65% { opacity: 0.55; }
+  100% { transform: translateX(240%) skewX(-20deg); opacity: 0; }
+}
+
+@keyframes rivoTwinkleStar {
+  0%, 100% { transform: scale(0.45) rotate(0deg); opacity: 0.25; }
+  50% { transform: scale(1.15) rotate(45deg); opacity: 1; }
+}
+
+@keyframes rivoProposalFloat {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(0, -10px, 0) scale(1.04); }
+}
+
+@keyframes rivoProposalHeartRise {
+  0% { transform: translate3d(0, 20px, 0) scale(0.6); opacity: 0; }
+  20% { opacity: 0.85; }
+  80% { opacity: 0.65; }
+  100% { transform: translate3d(14px, -140px, 0) scale(1.15); opacity: 0; }
+}
+
+@keyframes rivoProposalPetalFall {
+  0% { transform: translate3d(0, -10vh, 0) rotate(0deg); opacity: 0; }
+  15% { opacity: 0.92; }
+  85% { opacity: 0.75; }
+  100% { transform: translate3d(28px, 105vh, 0) rotate(320deg); opacity: 0; }
+}
+
+@keyframes rivoRingFlyLeft {
+  0% { transform: translate3d(0, 0, 0) scale(1.35); opacity: 1; }
+  50% { transform: translate3d(-55px, -24px, 0) scale(1.05); opacity: 1; }
+  100% { transform: translate3d(-108px, 0, 0) scale(0.88); opacity: 1; }
+}
+
+@keyframes rivoRingFlyRight {
+  0% { transform: translate3d(0, 0, 0) scale(1.35); opacity: 1; }
+  50% { transform: translate3d(55px, -24px, 0) scale(1.05); opacity: 1; }
+  100% { transform: translate3d(108px, 0, 0) scale(0.88); opacity: 1; }
+}
+
+@keyframes rivoFireworkBurst {
+  0% { transform: scale(0.15); opacity: 1; }
+  65% { transform: scale(1.35); opacity: 0.9; }
+  100% { transform: scale(1.75); opacity: 0; }
+}
+
+@keyframes rivoLightCrack {
+  0% { transform: scaleY(0.05) rotate(-14deg); opacity: 0; }
+  28% { transform: scaleY(1.05) rotate(-14deg); opacity: 1; }
+  75% { transform: scaleY(1) rotate(-14deg); opacity: 0.85; }
+  100% { transform: scaleY(1) rotate(-14deg); opacity: 0.35; }
+}
+
+.rivo-blessing-shimmer {
+  animation: rivoBlessingShimmer 3.2s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.rivo-twinkle-star {
+  animation: rivoTwinkleStar 2s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.rivo-proposal-float {
+  animation: rivoProposalFloat 3.2s ease-in-out infinite;
+  will-change: transform;
+}
+
+.rivo-proposal-heart {
+  animation: rivoProposalHeartRise 4.2s ease-out infinite;
+  will-change: transform, opacity;
+}
+
+.rivo-proposal-petal {
+  animation: rivoProposalPetalFall 5.2s linear infinite;
+  will-change: transform, opacity;
+}
+
+.rivo-ring-fly-left {
+  animation: rivoRingFlyLeft 1.05s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.rivo-ring-fly-right {
+  animation: rivoRingFlyRight 1.05s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.rivo-firework-burst {
+  animation: rivoFireworkBurst 1.35s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.rivo-light-crack {
+  animation: rivoLightCrack 1.2s ease-out forwards;
+  will-change: transform, opacity;
+}
+
+/* Home & Games Visual Quality Polish */
+@keyframes rivoSkeletonShimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.rivo-skeleton-shimmer {
+  background: linear-gradient(
+    90deg,
+    #0e1726 0%,
+    #182740 45%,
+    #223656 50%,
+    #182740 55%,
+    #0e1726 100%
+  );
+  background-size: 200% 100%;
+  animation: rivoSkeletonShimmer 1.4s ease-in-out infinite;
+}
+
+.rivo-card-polish {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 10px 26px rgba(0, 0, 0, 0.42);
+}
+
+@keyframes rivoGameShake {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  20% { transform: translate3d(-5px, 2px, 0); }
+  40% { transform: translate3d(5px, -2px, 0); }
+  60% { transform: translate3d(-3px, -1px, 0); }
+  80% { transform: translate3d(3px, 1px, 0); }
+}
+
+.rivo-game-shake {
+  animation: rivoGameShake 0.34s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+@keyframes rivoReadyPop {
+  0% { transform: scale(0.6); opacity: 0; }
+  35% { transform: scale(1.12); opacity: 1; }
+  70% { transform: scale(1); opacity: 1; }
+  100% { transform: scale(1.06); opacity: 0; }
+}
+
+.rivo-ready-pop {
+  animation: rivoReadyPop 0.9s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Premium Gift Panel — Legendary Gold Shimmer & 20 Mini Tile Previews (transform/opacity only) */
+@keyframes rivoGiftGoldShimmer {
+  0% {
+    transform: translate3d(-140%, 0, 0) skewX(-22deg);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.72;
+  }
+  65% {
+    transform: translate3d(220%, 0, 0) skewX(-22deg);
+    opacity: 0;
+  }
+  100% {
+    transform: translate3d(220%, 0, 0) skewX(-22deg);
+    opacity: 0;
+  }
+}
+
+.rivo-gift-legendary-ring {
+  position: relative;
+}
+
+.rivo-gift-legendary-sheen {
+  animation: rivoGiftGoldShimmer 3.8s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+@keyframes rivoTileFloat {
+  0% { transform: translate3d(0, 0, 0) scale(1); }
+  40% { transform: translate3d(0, -8px, 0) scale(1.12) rotate(-4deg); }
+  75% { transform: translate3d(0, -4px, 0) scale(1.06) rotate(3deg); }
+  100% { transform: translate3d(0, 0, 0) scale(1); }
+}
+
+@keyframes rivoTileBounce {
+  0% { transform: translate3d(0, 0, 0) scale(1); }
+  25% { transform: translate3d(0, -9px, 0) scale(1.14, 0.94); }
+  52% { transform: translate3d(0, 2px, 0) scale(0.94, 1.08); }
+  76% { transform: translate3d(0, -5px, 0) scale(1.06); }
+  100% { transform: translate3d(0, 0, 0) scale(1); }
+}
+
+@keyframes rivoTileSwoop {
+  0% { transform: translate3d(-16px, 8px, 0) scale(0.86) rotate(-10deg); opacity: 0.65; }
+  45% { transform: translate3d(4px, -7px, 0) scale(1.16) rotate(5deg); opacity: 1; }
+  100% { transform: translate3d(0, 0, 0) scale(1) rotate(0deg); opacity: 1; }
+}
+
+@keyframes rivoTileZoom {
+  0% { transform: translate3d(-22px, 2px, 0) scale(0.88) skewX(-8deg); opacity: 0.5; }
+  45% { transform: translate3d(8px, -1px, 0) scale(1.12) skewX(-4deg); opacity: 1; }
+  75% { transform: translate3d(-3px, 0, 0) scale(1.04) skewX(0deg); }
+  100% { transform: translate3d(0, 0, 0) scale(1); }
+}
+
+@keyframes rivoTileCoil {
+  0% { transform: translate3d(0, 0, 0) scale(0.95) rotate(0deg); }
+  30% { transform: translate3d(5px, -6px, 0) scale(1.14) rotate(8deg); }
+  65% { transform: translate3d(-5px, -3px, 0) scale(1.1) rotate(-7deg); }
+  100% { transform: translate3d(0, 0, 0) scale(1) rotate(0deg); }
+}
+
+@keyframes rivoTileRise {
+  0% { transform: translate3d(0, 12px, 0) scale(0.86); opacity: 0.65; }
+  55% { transform: translate3d(0, -5px, 0) scale(1.13); opacity: 1; }
+  100% { transform: translate3d(0, 0, 0) scale(1); opacity: 1; }
+}
+
+@keyframes rivoTileCrownDrop {
+  0% { transform: translate3d(0, -14px, 0) scale(0.9); opacity: 0.6; }
+  45% { transform: translate3d(0, 2px, 0) scale(1.15); opacity: 1; }
+  75% { transform: translate3d(0, -3px, 0) scale(1.06); }
+  100% { transform: translate3d(0, 0, 0) scale(1); }
+}
+
+@keyframes rivoTileBloom {
+  0% { transform: scale(0.82) rotate(-6deg); }
+  50% { transform: scale(1.16) rotate(4deg); }
+  100% { transform: scale(1) rotate(0deg); }
+}
+
+@keyframes rivoTileLeap {
+  0% { transform: translate3d(-8px, 6px, 0) scale(0.9); }
+  38% { transform: translate3d(2px, -9px, 0) scale(1.18); }
+  68% { transform: translate3d(0, 1px, 0) scale(0.98); }
+  100% { transform: translate3d(0, 0, 0) scale(1); }
+}
+
+.rivo-tile-preview-float { animation: rivoTileFloat 0.72s cubic-bezier(0.22, 1, 0.36, 1); will-change: transform; }
+.rivo-tile-preview-bounce { animation: rivoTileBounce 0.72s cubic-bezier(0.22, 1, 0.36, 1); will-change: transform; }
+.rivo-tile-preview-swoop { animation: rivoTileSwoop 0.76s cubic-bezier(0.22, 1, 0.36, 1); will-change: transform, opacity; }
+.rivo-tile-preview-zoom { animation: rivoTileZoom 0.72s cubic-bezier(0.22, 1, 0.36, 1); will-change: transform, opacity; }
+.rivo-tile-preview-coil { animation: rivoTileCoil 0.78s cubic-bezier(0.22, 1, 0.36, 1); will-change: transform; }
+.rivo-tile-preview-rise { animation: rivoTileRise 0.78s cubic-bezier(0.22, 1, 0.36, 1); will-change: transform, opacity; }
+.rivo-tile-preview-drop { animation: rivoTileCrownDrop 0.76s cubic-bezier(0.22, 1, 0.36, 1); will-change: transform, opacity; }
+.rivo-tile-preview-bloom { animation: rivoTileBloom 0.72s cubic-bezier(0.22, 1, 0.36, 1); will-change: transform; }
+.rivo-tile-preview-leap { animation: rivoTileLeap 0.74s cubic-bezier(0.22, 1, 0.36, 1); will-change: transform; }
+
+@keyframes rivoScreenShakeSubtle {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  15% { transform: translate3d(-4px, 3px, 0); }
+  30% { transform: translate3d(4px, -3px, 0); }
+  45% { transform: translate3d(-3px, -2px, 0); }
+  60% { transform: translate3d(3px, 2px, 0); }
+  80% { transform: translate3d(-1px, 1px, 0); }
+}
+
+.rivo-gift-shake {
+  animation: rivoScreenShakeSubtle 0.42s cubic-bezier(0.36, 0.07, 0.19, 0.97) 0.38s both;
+  will-change: transform;
+}
+
+@keyframes rivoGiftHaloSweep {
+  0%, 100% {
+    transform: scale(0.88);
+    opacity: 0.35;
+  }
+  45% {
+    transform: scale(1.12);
+    opacity: 0.78;
+  }
+}
+
+.rivo-gift-halo-sweep {
+  animation: rivoGiftHaloSweep 1.9s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  will-change: transform, opacity;
+}
+
+/* Premium 3D Gift Stage Orbital Depth & Volumetric Sheen (GPU transform/opacity only) */
+@keyframes rivoGift3dOrbit {
+  0% {
+    transform: rotateX(68deg) rotateY(-12deg) rotateZ(0deg) scale(0.95);
+    opacity: 0.55;
+  }
+  50% {
+    transform: rotateX(64deg) rotateY(12deg) rotateZ(180deg) scale(1.06);
+    opacity: 0.92;
+  }
+  100% {
+    transform: rotateX(68deg) rotateY(-12deg) rotateZ(360deg) scale(0.95);
+    opacity: 0.55;
+  }
+}
+
+@keyframes rivoGift3dOrbitReverse {
+  0% {
+    transform: rotateX(72deg) rotateY(16deg) rotateZ(360deg) scale(1.04);
+    opacity: 0.45;
+  }
+  50% {
+    transform: rotateX(66deg) rotateY(-16deg) rotateZ(180deg) scale(0.94);
+    opacity: 0.85;
+  }
+  100% {
+    transform: rotateX(72deg) rotateY(16deg) rotateZ(0deg) scale(1.04);
+    opacity: 0.45;
+  }
+}
+
+@keyframes rivoGiftHoloSweep {
+  0% {
+    transform: translate3d(-120%, -10%, 0) rotate(24deg);
+    opacity: 0;
+  }
+  30% {
+    opacity: 0.55;
+  }
+  70% {
+    opacity: 0.35;
+  }
+  100% {
+    transform: translate3d(140%, 10%, 0) rotate(24deg);
+    opacity: 0;
+  }
+}
+
+.rivo-gift-3d-orbit {
+  animation: rivoGift3dOrbit 4.2s linear infinite;
+  will-change: transform, opacity;
+}
+
+.rivo-gift-3d-orbit-reverse {
+  animation: rivoGift3dOrbitReverse 5.4s linear infinite;
+  will-change: transform, opacity;
+}
+
+.rivo-gift-holo-sweep {
+  animation: rivoGiftHoloSweep 2.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  will-change: transform, opacity;
+}
+
+/* CP / Tag Seat Relationship Link Animations (GPU compositor-safe) */
+@keyframes rivoSeatLinkPulse {
+  0%, 100% { opacity: 0.76; }
+  50% { opacity: 1; }
+}
+
+@keyframes rivoSeatEmblemPulse {
+  0%, 100% { transform: translateY(0px) scale(1); }
+  50% { transform: translateY(-2.5px) scale(1.055); }
+}
+
+@keyframes rivoEcgPulseTravel {
+  0% { stroke-dashoffset: 180; opacity: 0.25; }
+  15% { opacity: 1; }
+  85% { opacity: 1; }
+  100% { stroke-dashoffset: -40; opacity: 0.25; }
+}
+
+@keyframes rivoSeatSparkle {
+  0%, 100% { opacity: 0.2; transform: scale(0.7); }
+  50% { opacity: 1; transform: scale(1.28); }
+}
+
+.rivo-seat-link-pulse {
+  animation: rivoSeatLinkPulse 2.1s ease-in-out infinite;
+}
+
+.rivo-seat-emblem-pulse {
+  animation: rivoSeatEmblemPulse 2.6s ease-in-out infinite;
+  will-change: transform;
+}
+
+.rivo-ecg-pulse-travel {
+  stroke-dasharray: 28 192;
+  animation: rivoEcgPulseTravel 1.9s linear infinite;
+}
+
+.rivo-seat-sparkle {
+  animation: rivoSeatSparkle 1.8s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.rivo-seat-sparkle-delayed {
+  animation: rivoSeatSparkle 1.8s ease-in-out 0.9s infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Android-safe horizontal snap scroll edge fade */
+.rivo-scroll-fade-x {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 10px,
+    #000 calc(100% - 20px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 10px,
+    #000 calc(100% - 20px),
+    transparent 100%
+  );
+}
+
+/* Portrait-lock prompt shown only on compact phone viewports rotated to landscape */
+.rivo-portrait-lock {
+  display: none;
+}
+
+@media (orientation: landscape) and (max-height: 540px) {
+  .rivo-portrait-lock {
+    display: flex;
+  }
+}
+
+/* ============================================================================
+   APPLICATION-WIDE GRAPHICS TIERS (synced via <html data-graphics="...">)
+   - High: flagship atmospheric glow, crisp specular depth & luminous accents
+   - Low: disables expensive backdrop blur to keep budget devices smooth
+   ============================================================================ */
+html[data-graphics="high"] body {
+  background-image:
+    radial-gradient(ellipse 90% 45% at 50% -10%, rgba(8, 127, 255, 0.16), transparent 65%),
+    radial-gradient(ellipse 60% 35% at 88% 8%, rgba(56, 182, 255, 0.1), transparent 60%);
+  background-attachment: fixed;
+}
+
+html[data-graphics="high"] .rivo-glass {
+  background: linear-gradient(
+    180deg,
+    rgba(21, 33, 52, 0.9) 0%,
+    rgba(11, 18, 30, 0.96) 100%
+  );
+  border-color: rgba(56, 182, 255, 0.24);
+  box-shadow:
+    0 12px 32px -12px rgba(2, 8, 23, 0.72),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+html[data-graphics="high"] .rivo-electric-gradient {
+  background: linear-gradient(135deg, #087fff 0%, #38b6ff 65%, #7dd3fc 100%);
+  box-shadow:
+    0 8px 24px -6px rgba(8, 127, 255, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.32);
+}
+
+html[data-graphics="high"] .rivo-gold-ring-speaking {
+  box-shadow:
+    0 0 24px rgba(255, 222, 132, 0.85),
+    0 0 46px rgba(217, 152, 46, 0.52),
+    inset 0 0 10px rgba(255, 248, 214, 0.78);
+}
+
+html[data-graphics="low"] .rivo-glass {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: #111a28;
+}
+

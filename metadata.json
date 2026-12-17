@@ -1,0 +1,6 @@
+{
+  "name": "RIVO",
+  "description": "CONNECT. PLAY. BELONG. Premium social voice chat, multiplayer gaming, virtual gifting, and community platform.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0B1324" />
+      <stop offset="55%" stop-color="#070A10" />
+      <stop offset="100%" stop-color="#0C1B33" />
+    </linearGradient>
+    <linearGradient id="brand" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38B6FF" />
+      <stop offset="55%" stop-color="#087FFF" />
+      <stop offset="100%" stop-color="#60A5FA" />
+    </linearGradient>
+    <linearGradient id="gold" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#FDE047" />
+      <stop offset="100%" stop-color="#F59E0B" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)" />
+  <rect x="24" y="24" width="464" height="464" rx="92" fill="none" stroke="url(#brand)" stroke-opacity="0.35" stroke-width="8" />
+  <circle cx="256" cy="244" r="144" fill="url(#brand)" fill-opacity="0.14" />
+  <path d="M168 352V156h104c50 0 84 28 84 74 0 34-18 58-49 67l56 55h-54l-50-50h-47v50h-44zm44-88h56c26 0 43-12 43-34s-17-34-43-34h-56v68z" fill="url(#brand)" />
+  <path d="M220 120l18 20 18-26 18 26 18-20-8 32h-56l-8-32z" fill="url(#gold)" />
+</svg>

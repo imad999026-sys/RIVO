@@ -1,0 +1,482 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public RIVO user profile excluding PII. System-owned economy fields (coins, charmReceived, charmPoints, userLevel, vipLevel) cannot be modified by clients directly.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "rivoId": { "type": "string", "minLength": 4, "maxLength": 24, "pattern": "^RV-[0-9]{6,10}$" },
+        "username": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "avatarUrl": { "type": "string", "maxLength": 512 },
+        "coverImageUrl": { "type": "string", "maxLength": 512 },
+        "bio": { "type": "string", "maxLength": 240 },
+        "frameId": { "type": "string", "maxLength": 64 },
+        "nameColor": { "type": "string", "maxLength": 32 },
+        "backgroundId": { "type": "string", "maxLength": 64 },
+        "entranceEffectId": { "type": "string", "maxLength": 64 },
+        "coins": { "type": "number" },
+        "vipLevel": { "type": "number" },
+        "charmPoints": { "type": "number" },
+        "charmReceived": { "type": "number" },
+        "userLevel": { "type": "number" },
+        "followersCount": { "type": "number" },
+        "followingCount": { "type": "number" },
+        "giftsReceivedCount": { "type": "number" },
+        "isOnline": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "rivoId", "username", "createdAt", "updatedAt"]
+    },
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Private PII and user settings isolated from public reads.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 254 },
+        "emailVerified": { "type": "boolean" },
+        "language": { "type": "string", "maxLength": 16 },
+        "privacyOnlineVisible": { "type": "boolean" },
+        "privacyAllowMessages": { "type": "boolean" },
+        "audioNoiseSuppression": { "type": "boolean" },
+        "notifyGifts": { "type": "boolean" },
+        "notifyMessages": { "type": "boolean" },
+        "blockedUserIds": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "updatedAt"]
+    },
+    "Gift": {
+      "title": "Gift",
+      "description": "Catalog gift item with coin price and configurable charmValue.",
+      "type": "object",
+      "properties": {
+        "giftId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "price": { "type": "number" },
+        "charmValue": { "type": "number" },
+        "category": { "type": "string", "enum": ["Classic", "Luxury", "Cosmic", "Royal"] },
+        "minVipLevel": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["giftId", "name", "price", "charmValue", "category", "isActive", "updatedAt"]
+    },
+    "GiftTransaction": {
+      "title": "GiftTransaction",
+      "description": "Immutable atomic gift ledger entry recording sender, receiver, gift, quantity, coins deducted, and charm awarded.",
+      "type": "object",
+      "properties": {
+        "txId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "receiverId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "giftId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "giftName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "quantity": { "type": "number" },
+        "coins": { "type": "number" },
+        "charm": { "type": "number" },
+        "roomId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["txId", "senderId", "receiverId", "giftId", "giftName", "quantity", "coins", "charm", "createdAt"]
+    },
+    "VoiceRoom": {
+      "title": "VoiceRoom",
+      "description": "RIVO Voice, Auction, or Video room metadata.",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "roomMode": { "type": "string", "enum": ["VOICE", "AUCTION", "VIDEO"] },
+        "status": { "type": "string", "enum": ["OPEN", "CLOSED"] },
+        "isPrivate": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomId", "ownerId", "title", "roomMode", "status", "isPrivate", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Unified message document for private chats or room messages.",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "receiverId": { "type": "string", "maxLength": 128 },
+        "roomId": { "type": "string", "maxLength": 128 },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "messageType": { "type": "string", "enum": ["TEXT", "GIFT", "SYSTEM", "IMAGE", "VOICE"] },
+        "content": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderId", "senderName", "messageType", "content", "createdAt"]
+    },
+    "ModerationReport": {
+      "title": "ModerationReport",
+      "description": "Play Store UGC moderation report filed against a user, message, or room.",
+      "type": "object",
+      "properties": {
+        "reporterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetType": { "type": "string", "enum": ["USER", "ROOM", "MESSAGE"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reason": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "details": { "type": "string", "maxLength": 600 },
+        "status": { "type": "string", "enum": ["OPEN", "REVIEWED", "RESOLVED"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reporterId", "targetType", "targetId", "reason", "status", "createdAt"]
+    },
+    "Friendship": {
+      "title": "Friendship",
+      "description": "Friend request or accepted friendship between two RIVO users.",
+      "type": "object",
+      "properties": {
+        "requesterId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipientId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "requesterName": { "type": "string", "maxLength": 64 },
+        "recipientName": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["PENDING", "ACCEPTED", "REJECTED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["requesterId", "recipientId", "status", "createdAt", "updatedAt"]
+    },
+    "Follow": {
+      "title": "Follow",
+      "description": "Follower to following directional relationship.",
+      "type": "object",
+      "properties": {
+        "followerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "followingId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["followerId", "followingId", "createdAt"]
+    },
+    "RelationshipBond": {
+      "title": "RelationshipBond",
+      "description": "Special RIVO social bond (Bro-Sis, Besties, Bro, Confidant, Partner).",
+      "type": "object",
+      "properties": {
+        "fromUserId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "toUserId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fromUsername": { "type": "string", "maxLength": 64 },
+        "toUsername": { "type": "string", "maxLength": 64 },
+        "type": { "type": "string", "enum": ["BFF", "BRO_SIS", "BESTIES", "BRO", "CONFIDANT", "PARTNER"] },
+        "status": { "type": "string", "enum": ["PENDING", "ACTIVE", "REJECTED"] },
+        "bondPoints": { "type": "number" },
+        "isPrivate": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fromUserId", "toUserId", "type", "status", "bondPoints", "isPrivate", "createdAt", "updatedAt"]
+    },
+    "DirectMessage": {
+      "title": "DirectMessage",
+      "description": "Private direct message supporting text, image, video, and voice metadata.",
+      "type": "object",
+      "properties": {
+        "threadId": { "type": "string", "maxLength": 260 },
+        "senderId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "receiverId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "maxLength": 64 },
+        "messageType": { "type": "string", "enum": ["TEXT", "IMAGE", "VIDEO", "VOICE"] },
+        "content": { "type": "string", "maxLength": 2000 },
+        "mediaDurationSec": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["threadId", "senderId", "receiverId", "messageType", "content", "createdAt"]
+    },
+    "Moment": {
+      "title": "Moment",
+      "description": "Social feed moment or story post.",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "maxLength": 64 },
+        "authorAvatar": { "type": "string", "maxLength": 512 },
+        "content": { "type": "string", "maxLength": 600 },
+        "mediaType": { "type": "string", "enum": ["NONE", "IMAGE", "VIDEO", "VOICE"] },
+        "mediaUrl": { "type": "string", "maxLength": 512 },
+        "isStory": { "type": "boolean" },
+        "likesCount": { "type": "number" },
+        "commentsCount": { "type": "number" },
+        "visibility": { "type": "string", "enum": ["PUBLIC", "FRIENDS"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorId", "authorName", "content", "mediaType", "isStory", "likesCount", "commentsCount", "visibility", "createdAt"]
+    },
+    "MomentInteraction": {
+      "title": "MomentInteraction",
+      "description": "Like or comment on a moment.",
+      "type": "object",
+      "properties": {
+        "momentId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "maxLength": 64 },
+        "type": { "type": "string", "enum": ["LIKE", "COMMENT"] },
+        "commentText": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["momentId", "userId", "username", "type", "createdAt"]
+    },
+    "Community": {
+      "title": "Community",
+      "description": "RIVO Family or Community hub.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "tag": { "type": "string", "minLength": 2, "maxLength": 12 },
+        "description": { "type": "string", "maxLength": 300 },
+        "founderId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "founderName": { "type": "string", "maxLength": 64 },
+        "memberCount": { "type": "number" },
+        "level": { "type": "number" },
+        "visibility": { "type": "string", "enum": ["PUBLIC", "PRIVATE"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "tag", "description", "founderId", "memberCount", "level", "visibility", "createdAt"]
+    },
+    "CommunityMember": {
+      "title": "CommunityMember",
+      "description": "Membership record inside a community subcollection.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "maxLength": 64 },
+        "role": { "type": "string", "enum": ["FOUNDER", "ELDER", "MEMBER"] },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "username", "role", "joinedAt"]
+    },
+    "CommunityMessage": {
+      "title": "CommunityMessage",
+      "description": "Chat message inside a community/family.",
+      "type": "object",
+      "properties": {
+        "communityId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "maxLength": 64 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["communityId", "senderId", "senderName", "content", "createdAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "User notification record.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["FRIEND_REQUEST", "MESSAGE", "ROOM_INVITE", "GIFT", "VIP", "EVENT", "SYSTEM"] },
+        "title": { "type": "string", "maxLength": 120 },
+        "body": { "type": "string", "maxLength": 400 },
+        "isRead": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "type", "title", "body", "isRead", "createdAt"]
+    },
+    "AdminRole": {
+      "title": "AdminRole",
+      "description": "RBAC admin assignment document.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["SUPER_ADMIN", "FINANCE_ADMIN", "MODERATOR", "GIFT_MANAGER", "EVENT_MANAGER"] },
+        "assignedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "role", "assignedBy", "updatedAt"]
+    },
+    "Wallet": {
+      "title": "Wallet",
+      "description": "Server-authoritative RIVO Coins wallet for a user. Read-only for owner; never writable by clients.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "balance": { "type": "number" },
+        "totalRecharged": { "type": "number" },
+        "totalSpent": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "balance", "updatedAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Unified Coin Pack or VIP payment order. Approval/rejection and coin/VIP crediting are strictly Admin/server-only.",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderType": { "type": "string", "enum": ["COIN_PACK", "VIP"] },
+        "packId": { "type": "string", "maxLength": 64 },
+        "vipPlanId": { "type": "string", "maxLength": 64 },
+        "amountInr": { "type": "number" },
+        "totalCoins": { "type": "number" },
+        "utr": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["PENDING", "PENDING_VERIFICATION", "APPROVED", "REJECTED", "EXPIRED"] },
+        "reviewedByUid": { "type": "string", "maxLength": 128 },
+        "rejectionReason": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderId", "uid", "orderType", "amountInr", "status", "createdAt", "updatedAt"]
+    },
+    "OfficialMessage": {
+      "title": "OfficialMessage",
+      "description": "Read-only RIVO Official system message delivered to a user.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "category": { "type": "string", "enum": ["PAYMENT_APPROVED", "PAYMENT_REJECTED", "VIP_ACTIVATED", "SYSTEM"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "isRead": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "category", "title", "body", "isRead", "createdAt"]
+    },
+    "CoinLedgerEntry": {
+      "title": "CoinLedgerEntry",
+      "description": "Immutable RIVO Coins credit/debit transaction ledger entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "delta": { "type": "number" },
+        "balanceAfter": { "type": "number" },
+        "source": { "type": "string", "maxLength": 64 },
+        "referenceId": { "type": "string", "maxLength": 128 },
+        "note": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "delta", "balanceAfter", "source", "createdAt"]
+    },
+    "RoleRecord": {
+      "title": "RoleRecord",
+      "description": "Protected user role document (user, admin, superAdmin). Writable only by superAdmin.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["user", "admin", "superAdmin"] },
+        "assignedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "role", "assignedBy", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable read-only admin audit log.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "action": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "details": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorUid", "action", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Public RIVO user profiles without PII. Economy fields (coins, charmReceived, charmPoints, userLevel, vipLevel) are server/admin-locked."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivate" },
+      "description": "Private PII and user settings restricted to owner and admins."
+    },
+    "/gifts/{giftId}": {
+      "schema": { "$ref": "#/entities/Gift" },
+      "description": "Gift store catalog with coin price and configurable charmValue."
+    },
+    "/giftTransactions/{txId}": {
+      "schema": { "$ref": "#/entities/GiftTransaction" },
+      "description": "Immutable gift ledger records visible to sender, receiver, and admins."
+    },
+    "/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/VoiceRoom" },
+      "description": "Voice, Auction, and Video rooms."
+    },
+    "/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Unified chat and room messages."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/ModerationReport" },
+      "description": "User-submitted safety and moderation reports."
+    },
+    "/friends/{friendshipId}": {
+      "schema": { "$ref": "#/entities/Friendship" },
+      "description": "Friend requests and accepted friendships."
+    },
+    "/follows/{followId}": {
+      "schema": { "$ref": "#/entities/Follow" },
+      "description": "Follower-following records."
+    },
+    "/relationships/{relId}": {
+      "schema": { "$ref": "#/entities/RelationshipBond" },
+      "description": "RIVO relationship bonds (Bro-Sis, Besties, Bro, Confidant, Partner)."
+    },
+    "/direct_messages/{messageId}": {
+      "schema": { "$ref": "#/entities/DirectMessage" },
+      "description": "Private messages between users."
+    },
+    "/moments/{momentId}": {
+      "schema": { "$ref": "#/entities/Moment" },
+      "description": "Social moments and stories."
+    },
+    "/moments/{momentId}/interactions/{interactionId}": {
+      "schema": { "$ref": "#/entities/MomentInteraction" },
+      "description": "Likes and comments on moments."
+    },
+    "/communities/{communityId}": {
+      "schema": { "$ref": "#/entities/Community" },
+      "description": "RIVO Communities and Families."
+    },
+    "/communities/{communityId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/CommunityMember" },
+      "description": "Community membership subcollection."
+    },
+    "/communities/{communityId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/CommunityMessage" },
+      "description": "Community/Family chat messages."
+    },
+    "/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "User notifications."
+    },
+    "/admin_roles/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRole" },
+      "description": "Role-based admin authorization registry."
+    },
+    "/wallets/{userId}": {
+      "schema": { "$ref": "#/entities/Wallet" },
+      "description": "Server-managed RIVO Coins wallet. Owner read-only; no client writes."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Unified Coin & VIP orders. Owner read and PENDING create only; approval/status changes are Admin/server-only."
+    },
+    "/official_messages/{msgId}": {
+      "schema": { "$ref": "#/entities/OfficialMessage" },
+      "description": "Read-only RIVO Official notifications. Owner read-only; no client writes."
+    },
+    "/coin_ledger/{entryId}": {
+      "schema": { "$ref": "#/entities/CoinLedgerEntry" },
+      "description": "Immutable RIVO Coins ledger. Owner read-only; no client writes."
+    },
+    "/roles/{userId}": {
+      "schema": { "$ref": "#/entities/RoleRecord" },
+      "description": "Protected roles collection (user, admin, superAdmin). Only superAdmin can write."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable read-only audit trail readable only by admins."
+    }
+  }
+}
