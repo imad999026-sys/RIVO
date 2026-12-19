@@ -19,6 +19,9 @@ interface ChessMoveRecord {
 
 interface PortraitChessBoardProps {
   arcadeData: Record<string, any>;
+  chess?: Record<string, any> | null;
+  myUid?: string;
+  boardTheme?: string;
   lastAction: string;
   isMyTurn: boolean;
   myColor: PieceColor;
@@ -299,6 +302,9 @@ function formatClock(totalSeconds: number): string {
 
 export function PortraitChessBoard({
   arcadeData,
+  chess,
+  myUid = '',
+  boardTheme,
   lastAction,
   isMyTurn,
   myColor,
@@ -307,24 +313,91 @@ export function PortraitChessBoard({
   activePlayerName,
   onAction,
 }: PortraitChessBoardProps) {
-  const [boardStyle, setBoardStyle] = useState<'wood' | 'marble'>('wood');
+  const initialTheme =
+    boardTheme === 'marble' || boardTheme === 'midnight' || boardTheme === 'emerald'
+      ? boardTheme
+      : 'wood';
+  const [boardStyle, setBoardStyle] = useState<'wood' | 'marble' | 'midnight' | 'emerald'>(initialTheme);
   const [selectedSq, setSelectedSq] = useState<[number, number] | null>(null);
+  const [pendingPromo, setPendingPromo] = useState<{ from: string; to: string } | null>(null);
   const [clocks, setClocks] = useState<{ w: number; b: number }>({ w: 300, b: 300 });
   const optionalBgUrl = useMemo(() => getOptionalGameUiTexture('bg_chess'), []);
 
+  const hasLiveChess = Boolean(chess && Array.isArray(chess.board) && chess.board.length === 8);
+  const effectiveMyColor: PieceColor = hasLiveChess
+    ? chess?.blackUid === myUid
+      ? 'b'
+      : 'w'
+    : myColor;
+  const effectiveActiveColor: PieceColor = hasLiveChess
+    ? chess?.turn === 'b'
+      ? 'b'
+      : 'w'
+    : activeTurnColor;
+  const effectiveIsMyTurn = hasLiveChess
+    ? chess?.status === 'ACTIVE' && effectiveActiveColor === effectiveMyColor
+    : isMyTurn;
+
+  // Sync live server clocks from room.chess.clocksMs
+  useEffect(() => {
+    if (hasLiveChess && chess?.clocksMs) {
+      setClocks({
+        w: Math.max(0, Math.round(Number(chess.clocksMs.w ?? 300000) / 1000)),
+        b: Math.max(0, Math.round(Number(chess.clocksMs.b ?? 300000) / 1000)),
+      });
+    }
+  }, [hasLiveChess, chess?.clocksMs?.w, chess?.clocksMs?.b]);
+
   // Tick active player's chess clock every second
   useEffect(() => {
+    if (hasLiveChess && chess?.status && chess.status !== 'ACTIVE') return;
     const id = window.setInterval(() => {
       setClocks((prev) => ({
         ...prev,
-        [activeTurnColor]: Math.max(0, prev[activeTurnColor] - 1),
+        [effectiveActiveColor]: Math.max(0, prev[effectiveActiveColor] - 1),
       }));
     }, 1000);
     return () => window.clearInterval(id);
-  }, [activeTurnColor]);
+  }, [effectiveActiveColor, hasLiveChess, chess?.status]);
 
-  // Reconstruct synchronized board position + captured trays from server moveHistory / movesCount
+  // Reconstruct synchronized board position + captured trays from authoritative room.chess OR legacy arcadeData
   const { board, capturedByWhite, capturedByBlack, lastMove } = useMemo(() => {
+    if (hasLiveChess && chess?.board) {
+      const capW: PieceType[] = Array.isArray(chess.capturedByWhite)
+        ? chess.capturedByWhite.map((p: any) => String(p).toUpperCase() as PieceType)
+        : [];
+      const capB: PieceType[] = Array.isArray(chess.capturedByBlack)
+        ? chess.capturedByBlack.map((p: any) => String(p).toUpperCase() as PieceType)
+        : [];
+      const parsedBoard: (ChessPiece | null)[][] = (chess.board as any[][]).map((row) =>
+        row.map((cell) => {
+          if (!cell) return null;
+          if (typeof cell === 'string') {
+            const isWhite = cell === cell.toUpperCase();
+            return {
+              color: isWhite ? 'w' : 'b',
+              type: cell.toUpperCase() as PieceType,
+            };
+          }
+          if (typeof cell === 'object' && cell.type && cell.color) {
+            return {
+              color: cell.color === 'b' ? 'b' : 'w',
+              type: String(cell.type).toUpperCase() as PieceType,
+            };
+          }
+          return null;
+        })
+      );
+      const lmFrom = chess.lastMove?.from ? parseSq(String(chess.lastMove.from)) : null;
+      const lmTo = chess.lastMove?.to ? parseSq(String(chess.lastMove.to)) : null;
+      return {
+        board: parsedBoard,
+        capturedByWhite: capW,
+        capturedByBlack: capB,
+        lastMove: lmFrom && lmTo ? { from: lmFrom, to: lmTo } : null,
+      };
+    }
+
     let cur = createStartingBoard();
     const capW: PieceType[] = [];
     const capB: PieceType[] = [];
@@ -359,29 +432,53 @@ export function PortraitChessBoard({
     }
 
     return { board: cur, capturedByWhite: capW, capturedByBlack: capB, lastMove: last };
-  }, [arcadeData.moveHistory, arcadeData.movesCount]);
+  }, [hasLiveChess, chess, arcadeData.moveHistory, arcadeData.movesCount]);
 
   // Clear selection when turn changes
   useEffect(() => {
     setSelectedSq(null);
-  }, [arcadeData.movesCount, isMyTurn]);
+    setPendingPromo(null);
+  }, [arcadeData.movesCount, chess?.moveCount, effectiveIsMyTurn]);
 
   const legalTargets = useMemo(() => {
-    if (!selectedSq || !isMyTurn) return new Set<string>();
+    if (!selectedSq || !effectiveIsMyTurn) return new Set<string>();
+    const fromSq = sqName(selectedSq[0], selectedSq[1]);
+    if (hasLiveChess && Array.isArray(chess?.legalMoves)) {
+      const matching = (chess.legalMoves as { from: string; to: string }[])
+        .filter((m) => m.from === fromSq)
+        .map((m) => parseSq(m.to))
+        .filter((p): p is [number, number] => Boolean(p))
+        .map(([r, c]) => `${r},${c}`);
+      if (matching.length > 0) return new Set(matching);
+    }
     const moves = getLegalMoves(board, selectedSq[0], selectedSq[1]);
     return new Set(moves.map(([r, c]) => `${r},${c}`));
-  }, [selectedSq, board, isMyTurn]);
+  }, [selectedSq, board, effectiveIsMyTurn, hasLiveChess, chess?.legalMoves]);
 
   const handleSquareTap = async (r: number, c: number) => {
-    if (!isMyTurn || busy) return;
+    if (!effectiveIsMyTurn || busy) return;
     const piece = board[r][c];
 
     if (selectedSq) {
       const key = `${r},${c}`;
       if (legalTargets.has(key)) {
         const [sr, sc] = selectedSq;
+        const movingPiece = board[sr][sc];
+        const fromSq = sqName(sr, sc);
+        const toSq = sqName(r, c);
+
+        // Prompt for promotion piece if a pawn reaches the back rank
+        if (
+          hasLiveChess &&
+          movingPiece?.type === 'P' &&
+          (r === 0 || r === 7)
+        ) {
+          setPendingPromo({ from: fromSq, to: toSq });
+          return;
+        }
+
         const { next, captured } = applyMoveClone(board, sr, sc, r, c);
-        const enemyColor: PieceColor = myColor === 'w' ? 'b' : 'w';
+        const enemyColor: PieceColor = effectiveMyColor === 'w' ? 'b' : 'w';
         const givesCheck = isKingAttacked(next, enemyColor);
         const tactic = givesCheck ? 'CHECK' : captured ? 'FORK' : 'DEVELOP';
 
@@ -389,21 +486,34 @@ export function PortraitChessBoard({
         playGameCue(captured ? 'capture' : 'move');
         triggerHaptic(captured ? 18 : 10);
 
-        await onAction('CHESS_MOVE', {
-          tactic,
-          from: sqName(sr, sc),
-          to: sqName(r, c),
-        });
+        if (hasLiveChess) {
+          await onAction('MOVE', { from: fromSq, to: toSq });
+        } else {
+          await onAction('CHESS_MOVE', {
+            tactic,
+            from: fromSq,
+            to: toSq,
+          });
+        }
         return;
       }
     }
 
-    if (piece && piece.color === myColor) {
+    if (piece && piece.color === effectiveMyColor) {
       setSelectedSq([r, c]);
       playGameCue('step');
     } else {
       setSelectedSq(null);
     }
+  };
+
+  const handlePromotionChoice = async (promo: 'q' | 'r' | 'b' | 'n') => {
+    if (!pendingPromo) return;
+    const { from, to } = pendingPromo;
+    setPendingPromo(null);
+    setSelectedSq(null);
+    playGameCue('capture');
+    await onAction('MOVE', { from, to, promotion: promo });
   };
 
   // Smart quick move button (picks the highest-value legal move so beginners or quick turns never stall)
@@ -452,15 +562,38 @@ export function PortraitChessBoard({
     });
   };
 
-  const oppColor: PieceColor = myColor === 'w' ? 'b' : 'w';
-  const rowsOrder = myColor === 'w' ? [0, 1, 2, 3, 4, 5, 6, 7] : [7, 6, 5, 4, 3, 2, 1, 0];
-  const colsOrder = myColor === 'w' ? [0, 1, 2, 3, 4, 5, 6, 7] : [7, 6, 5, 4, 3, 2, 1, 0];
+  const oppColor: PieceColor = effectiveMyColor === 'w' ? 'b' : 'w';
+  const rowsOrder = effectiveMyColor === 'w' ? [0, 1, 2, 3, 4, 5, 6, 7] : [7, 6, 5, 4, 3, 2, 1, 0];
+  const colsOrder = effectiveMyColor === 'w' ? [0, 1, 2, 3, 4, 5, 6, 7] : [7, 6, 5, 4, 3, 2, 1, 0];
 
-  const myCaptured = myColor === 'w' ? capturedByWhite : capturedByBlack;
+  const myCaptured = effectiveMyColor === 'w' ? capturedByWhite : capturedByBlack;
   const oppCaptured = oppColor === 'w' ? capturedByWhite : capturedByBlack;
+  const myMat = myCaptured.reduce((s, p) => s + PIECE_VALUE[p], 0);
+  const oppMat = oppCaptured.reduce((s, p) => s + PIECE_VALUE[p], 0);
+  const matDiff = myMat - oppMat;
 
-  const lightSquareBg = boardStyle === 'wood' ? '#F0D9B5' : '#E9EEF4';
-  const darkSquareBg = boardStyle === 'wood' ? '#B58863' : '#5E728A';
+  const lightSquareBg =
+    boardStyle === 'marble'
+      ? '#E9EEF4'
+      : boardStyle === 'midnight'
+        ? '#94A3B8'
+        : boardStyle === 'emerald'
+          ? '#EAEFD8'
+          : '#F0D9B5';
+  const darkSquareBg =
+    boardStyle === 'marble'
+      ? '#5E728A'
+      : boardStyle === 'midnight'
+        ? '#334155'
+        : boardStyle === 'emerald'
+          ? '#4D7C52'
+          : '#B58863';
+
+  const drawOfferPending = hasLiveChess && chess?.drawOfferBy && chess.drawOfferBy !== myUid;
+  const undoRequestPending = hasLiveChess && chess?.undoRequestBy && chess.undoRequestBy !== myUid;
+  const sanMoves: string[] = hasLiveChess && Array.isArray(chess?.sanHistory)
+    ? chess.sanHistory
+    : [];
 
   return (
     <div className="w-full flex flex-col items-center gap-1.5">
@@ -484,18 +617,24 @@ export function PortraitChessBoard({
           <button
             type="button"
             onClick={() => {
-              setBoardStyle((s) => (s === 'wood' ? 'marble' : 'wood'));
+              const order: ('wood' | 'marble' | 'midnight' | 'emerald')[] = [
+                'wood',
+                'marble',
+                'midnight',
+                'emerald',
+              ];
+              setBoardStyle((s) => order[(order.indexOf(s) + 1) % order.length]);
               playGameCue('step');
             }}
-            className="h-6 px-2 rounded-lg bg-[#132036] border border-white/10 text-[10px] font-bold text-slate-200 inline-flex items-center gap-1 cursor-pointer"
+            className="h-6 px-2 rounded-lg bg-[#132036] border border-white/10 text-[10px] font-bold text-slate-200 inline-flex items-center gap-1 cursor-pointer capitalize"
           >
             <Layers className="w-3 h-3 text-amber-300" />
-            <span>{boardStyle === 'wood' ? 'Wood' : 'Marble'}</span>
+            <span>{boardStyle}</span>
           </button>
 
           <div
             className={`h-6 px-2 rounded-lg border font-mono-num text-[11px] font-extrabold inline-flex items-center gap-1 ${
-              activeTurnColor === oppColor
+              effectiveActiveColor === oppColor
                 ? 'bg-amber-400/20 border-amber-400/70 text-amber-200'
                 : 'bg-[#0E182B] border-white/10 text-slate-300'
             }`}
@@ -589,19 +728,96 @@ export function PortraitChessBoard({
         </div>
       </div>
 
-      {/* BOTTOM CHESS CLOCK + MY CAPTURED TRAY + QUICK MOVE */}
+      {/* Promotion Picker Modal */}
+      {pendingPromo && (
+        <div className="w-full px-2 py-1.5 rounded-xl bg-[#0D1626] border border-amber-400/50 flex items-center justify-center gap-2">
+          <span className="text-[11px] font-bold text-amber-200 mr-1">Promote to:</span>
+          {(['q', 'r', 'b', 'n'] as const).map((pt) => (
+            <button
+              key={pt}
+              type="button"
+              onClick={() => void handlePromotionChoice(pt)}
+              className="w-9 h-9 rounded-lg bg-[#1B2A44] hover:bg-amber-400/30 border border-amber-300/40 flex items-center justify-center cursor-pointer"
+            >
+              <StauntonPieceSvg type={pt.toUpperCase() as PieceType} color={effectiveMyColor} size="85%" />
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Pending Draw Offer / Undo Request Banner */}
+      {drawOfferPending && (
+        <div className="w-full px-2.5 py-1.5 rounded-xl bg-amber-500/15 border border-amber-400/50 flex items-center justify-between gap-2 text-[11px]">
+          <span className="font-bold text-amber-100">Opponent offered a draw</span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void onAction('RESPOND_DRAW', { accept: true })}
+              className="px-2 py-1 rounded-lg bg-emerald-500 text-slate-950 font-extrabold cursor-pointer"
+            >
+              Accept
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void onAction('RESPOND_DRAW', { accept: false })}
+              className="px-2 py-1 rounded-lg bg-rose-500/30 text-rose-100 font-bold cursor-pointer"
+            >
+              Decline
+            </button>
+          </div>
+        </div>
+      )}
+      {undoRequestPending && (
+        <div className="w-full px-2.5 py-1.5 rounded-xl bg-sky-500/15 border border-sky-400/50 flex items-center justify-between gap-2 text-[11px]">
+          <span className="font-bold text-sky-100">Opponent requested an undo</span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void onAction('RESPOND_UNDO', { accept: true })}
+              className="px-2 py-1 rounded-lg bg-emerald-500 text-slate-950 font-extrabold cursor-pointer"
+            >
+              Allow
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void onAction('RESPOND_UNDO', { accept: false })}
+              className="px-2 py-1 rounded-lg bg-rose-500/30 text-rose-100 font-bold cursor-pointer"
+            >
+              Deny
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* SAN Move Tape */}
+      {sanMoves.length > 0 && (
+        <div className="w-full px-2 py-1 rounded-lg bg-[#0A1324]/90 border border-white/10 text-[10px] font-mono-num text-slate-300 overflow-x-auto no-scrollbar whitespace-nowrap">
+          {sanMoves.slice(-10).map((m, i) => (
+            <span key={i} className="mr-2">
+              {i % 2 === 0 ? `${Math.floor((sanMoves.length - Math.min(10, sanMoves.length) + i) / 2) + 1}.` : ''}
+              <span className="text-amber-200 font-bold">{m}</span>
+            </span>
+          ))}
+        </div>
+      )}
+
+      {/* BOTTOM CHESS CLOCK + MY CAPTURED TRAY + ACTION CONTROLS */}
       <div className="w-full px-1 flex items-center justify-between gap-2">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
             <div
               className={`h-6 px-2 rounded-lg border font-mono-num text-[11px] font-extrabold inline-flex items-center gap-1 shrink-0 ${
-                activeTurnColor === myColor
+                effectiveActiveColor === effectiveMyColor
                   ? 'bg-emerald-500/20 border-emerald-400/75 text-emerald-200'
                   : 'bg-[#0E182B] border-white/10 text-slate-300'
               }`}
             >
               <Clock className="w-3 h-3" />
-              <span>{formatClock(clocks[myColor])}</span>
+              <span>{formatClock(clocks[effectiveMyColor])}</span>
             </div>
             <div className="flex items-center -space-x-1.5 overflow-hidden">
               {myCaptured.slice(0, 8).map((pt, i) => (
@@ -610,29 +826,64 @@ export function PortraitChessBoard({
                 </span>
               ))}
             </div>
+            {matDiff > 0 && (
+              <span className="text-[10px] font-mono-num font-extrabold text-emerald-300">
+                +{matDiff}
+              </span>
+            )}
           </div>
           <p className="text-[10px] text-slate-300/90 truncate mt-0.5">
-            {isMyTurn
+            {hasLiveChess && chess?.inCheck ? 'CHECK! · ' : ''}
+            {effectiveIsMyTurn
               ? selectedSq
                 ? 'Tap a highlighted square to move'
-                : `Your move (${myColor === 'w' ? 'White' : 'Black'}) — tap a piece`
-              : `${activePlayerName} is thinking · ${lastAction}`}
+                : `Your move (${effectiveMyColor === 'w' ? 'White' : 'Black'})`
+              : `${activePlayerName} thinking · ${lastAction}`}
           </p>
         </div>
 
-        <button
-          type="button"
-          disabled={!isMyTurn || busy}
-          onClick={() => void handleQuickSmartMove()}
-          className={`h-10 px-3.5 rounded-xl font-black text-xs border inline-flex items-center gap-1.5 shrink-0 transition active:scale-95 ${
-            isMyTurn && !busy
-              ? 'bg-gradient-to-b from-amber-300 to-amber-500 text-slate-950 border-amber-100/80 shadow-[0_6px_18px_rgba(245,197,66,0.38)] cursor-pointer'
-              : 'bg-[#142238] text-slate-400 border-white/10 cursor-not-allowed'
-          }`}
-        >
-          <Sparkles className="w-3.5 h-3.5" />
-          <span>Best Move</span>
-        </button>
+        {hasLiveChess ? (
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void onAction('REQUEST_UNDO')}
+              className="h-9 px-2 rounded-lg bg-[#142238] hover:bg-[#1E3150] border border-white/10 text-[10px] font-bold text-slate-200 cursor-pointer"
+            >
+              Undo
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void onAction('OFFER_DRAW')}
+              className="h-9 px-2 rounded-lg bg-[#142238] hover:bg-amber-500/20 border border-white/10 text-[10px] font-bold text-amber-200 cursor-pointer"
+            >
+              Draw
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void onAction('RESIGN')}
+              className="h-9 px-2 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 border border-rose-400/40 text-[10px] font-bold text-rose-200 cursor-pointer"
+            >
+              Resign
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            disabled={!effectiveIsMyTurn || busy}
+            onClick={() => void handleQuickSmartMove()}
+            className={`h-10 px-3.5 rounded-xl font-black text-xs border inline-flex items-center gap-1.5 shrink-0 transition active:scale-95 ${
+              effectiveIsMyTurn && !busy
+                ? 'bg-gradient-to-b from-amber-300 to-amber-500 text-slate-950 border-amber-100/80 shadow-[0_6px_18px_rgba(245,197,66,0.38)] cursor-pointer'
+                : 'bg-[#142238] text-slate-400 border-white/10 cursor-not-allowed'
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>Best Move</span>
+          </button>
+        )}
       </div>
     </div>
   );

@@ -16,6 +16,9 @@ interface CarromCoin {
 
 interface PortraitCarromBoardProps {
   arcadeData: Record<string, any>;
+  carrom?: Record<string, any> | null;
+  myUid?: string;
+  boardTheme?: string;
   lastAction: string;
   isMyTurn: boolean;
   busy: boolean;
@@ -85,6 +88,9 @@ function createInitialCoins(coinsLeft: number, queenPocketed: boolean): CarromCo
 
 export function PortraitCarromBoard({
   arcadeData,
+  carrom,
+  myUid = '',
+  boardTheme,
   lastAction,
   isMyTurn,
   busy,
@@ -100,8 +106,33 @@ export function PortraitCarromBoard({
   const [isDragging, setIsDragging] = useState(false);
   const [animatingShot, setAnimatingShot] = useState(false);
 
-  const coinsLeft = Number(arcadeData.coinsLeft ?? 9);
-  const queenPocketed = Boolean(arcadeData.queenPocketed);
+  const hasLiveCarrom = Boolean(carrom && Array.isArray(carrom.coins));
+  const serverCoins: CarromCoin[] | null = useMemo(() => {
+    if (!hasLiveCarrom || !Array.isArray(carrom?.coins)) return null;
+    const scale = BOARD_SIZE / Number(carrom.boardSize || 400);
+    return (carrom.coins as any[]).map((c) => ({
+      id: String(c.id),
+      kind: c.type === 'queen' ? 'queen' : c.type === 'black' ? 'black' : 'white',
+      x: Number(c.x) * scale,
+      y: Number(c.y) * scale,
+      vx: 0,
+      vy: 0,
+      pocketed: Boolean(c.pocketed),
+    }));
+  }, [hasLiveCarrom, carrom?.coins, carrom?.boardSize]);
+
+  const queenStateLabel = hasLiveCarrom
+    ? String(carrom?.queenState || 'ON_BOARD')
+    : arcadeData.queenPocketed
+      ? 'COVERED'
+      : 'ON_BOARD';
+  const myTeamColor = hasLiveCarrom && myUid && carrom?.colorByUid?.[myUid]
+    ? String(carrom.colorByUid[myUid]).toUpperCase()
+    : null;
+  const coinsLeft = serverCoins
+    ? serverCoins.filter((c) => !c.pocketed && c.kind !== 'queen').length
+    : Number(arcadeData.coinsLeft ?? 9);
+  const queenPocketed = queenStateLabel === 'COVERED';
 
   const coinsRef = useRef<CarromCoin[]>(createInitialCoins(coinsLeft, queenPocketed));
   const strikerRef = useRef<{ x: number; y: number; vx: number; vy: number; active: boolean }>({
@@ -116,12 +147,12 @@ export function PortraitCarromBoard({
   const plywoodTex = useMemo(
     () =>
       createWoodCanvas(PLAY_SPAN, PLAY_SPAN, {
-        base: '#EBD3A7',
-        grain: '#D3B078',
-        highlight: '#F8E9C8',
+        base: boardTheme === 'emerald' ? '#DCE8D5' : boardTheme === 'midnight' ? '#CBD5E1' : '#EBD3A7',
+        grain: boardTheme === 'emerald' ? '#B9CCB0' : boardTheme === 'midnight' ? '#94A3B8' : '#D3B078',
+        highlight: boardTheme === 'emerald' ? '#EEF5EA' : boardTheme === 'midnight' ? '#E2E8F0' : '#F8E9C8',
         seed: 104,
       }),
-    []
+    [boardTheme]
   );
   const frameTex = useMemo(
     () =>
@@ -139,9 +170,13 @@ export function PortraitCarromBoard({
     optionalTexRef.current = loadOptionalTextureImage('bg_carrom');
   }, []);
 
-  // Re-sync coin counts cleanly when not mid-animation
+  // Re-sync coin positions cleanly from authoritative room.carrom or fallback count when not mid-animation
   useEffect(() => {
     if (animatingShot) return;
+    if (serverCoins) {
+      coinsRef.current = serverCoins;
+      return;
+    }
     const activeNonQueen = coinsRef.current.filter((c) => !c.pocketed && c.kind !== 'queen').length;
     const expected = Math.max(0, Math.min(18, Math.round(coinsLeft * 2)));
     if (Math.abs(activeNonQueen - expected) > 3) {
@@ -151,7 +186,7 @@ export function PortraitCarromBoard({
         c.kind === 'queen' ? { ...c, pocketed: true } : c
       );
     }
-  }, [coinsLeft, queenPocketed, animatingShot]);
+  }, [serverCoins, coinsLeft, queenPocketed, animatingShot]);
 
   // Keep resting striker synced with baseline slider
   useEffect(() => {
@@ -610,8 +645,22 @@ export function PortraitCarromBoard({
       }
     };
 
-    const loop = () => {
-      stepPhysics();
+    const FIXED_STEP_MS = 1000 / 60;
+    let lastNow = performance.now();
+    let accumulatorMs = 0;
+
+    const loop = (now: number) => {
+      const dtMs = Math.min(50, Math.max(0, now - lastNow));
+      lastNow = now;
+      if (strikerRef.current.active) {
+        accumulatorMs += dtMs;
+        while (accumulatorMs >= FIXED_STEP_MS) {
+          stepPhysics();
+          accumulatorMs -= FIXED_STEP_MS;
+        }
+      } else {
+        accumulatorMs = 0;
+      }
       drawBoard();
       rafId = window.requestAnimationFrame(loop);
     };
@@ -689,12 +738,26 @@ export function PortraitCarromBoard({
           onPointerCancel={handlePointerUp}
           className="w-full h-full block touch-none cursor-crosshair"
         />
-        {/* Subtle coins counter overlay inside top rail */}
-        <div className="pointer-events-none absolute top-1.5 left-1/2 -translate-x-1/2 px-2.5 py-0.5 rounded-md bg-black/55 backdrop-blur-sm border border-amber-200/20 flex items-center gap-2 text-[10px] font-bold text-amber-100">
+        {/* Subtle coins & Queen cover counter overlay inside top rail */}
+        <div className="pointer-events-none absolute top-1.5 left-1/2 -translate-x-1/2 px-2.5 py-0.5 rounded-md bg-black/60 backdrop-blur-sm border border-amber-200/20 flex items-center gap-2 text-[10px] font-bold text-amber-100 whitespace-nowrap">
+          {myTeamColor && (
+            <>
+              <span className="text-sky-200">{myTeamColor}</span>
+              <span>·</span>
+            </>
+          )}
           <span>Coins: {coinsLeft}</span>
           <span>·</span>
-          <span className={queenPocketed ? 'text-emerald-300' : 'text-rose-300'}>
-            Queen: {queenPocketed ? 'Covered' : 'On Board'}
+          <span
+            className={
+              queenStateLabel === 'COVERED'
+                ? 'text-emerald-300'
+                : queenStateLabel === 'PENDING_COVER'
+                  ? 'text-amber-300'
+                  : 'text-rose-300'
+            }
+          >
+            Queen: {queenStateLabel === 'COVERED' ? 'Covered' : queenStateLabel === 'PENDING_COVER' ? 'Cover Next!' : 'On Board'}
           </span>
         </div>
       </div>

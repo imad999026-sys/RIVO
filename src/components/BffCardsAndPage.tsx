@@ -25,26 +25,35 @@ import {
 import { apiRequest, createIdempotencyKey, rivoSocket } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import {
+  BFF_COINS_PER_BOND_POINT,
   BFF_CP_PALETTE,
   BFF_EXTENDED_DISPLAY_COST,
   BFF_FORCE_BREAK_COST,
   BFF_FREE_DISPLAY_SLOTS,
   BFF_FREE_SLOTS,
+  BFF_GUARD_DAILY_CAP_POINTS,
+  BFF_GUARD_INTERVAL_MINUTES,
+  BFF_GUARD_POINTS_PER_INTERVAL,
+  BFF_MAX_BOND_LEVEL,
   BFF_MAX_SLOTS,
   BFF_ORNATE_BORDER_MIN_LEVEL,
   ORDERED_BFF_TAGS,
+  computeBffBondLevel,
   getBffDisplaySlotSummary,
+  getBffLevelEffectSpec,
+  getBffTagEffectiveBondPoints,
   getBffTagPalette,
   type CanonicalTagId,
 } from '../config/bffConfig';
 import { resolveCpHeartAsset } from '../config/tagAssets';
-import { computeRelationshipTagLevel } from '../config/roomConfig';
+import { BffTagVisualEffects } from './BffTagVisualEffects';
 import { RelationshipTagIconSvg } from './RelationshipTagIconSvg';
 import { AvatarWithFrame } from './AvatarWithFrame';
 import { RivoAvatar } from './RivoBrand';
 import { CoinIcon } from './CoinIcon';
 import type {
   ActiveMarriageProfileBadge,
+  BffBondActivityRecord,
   BffBreakRequestRecord,
   RelationshipTagRequestRecord,
   UserSavedRelationshipTag,
@@ -107,6 +116,35 @@ export interface BffPairDetailResponse {
     totalCoins: number;
     createdAt: string;
   }>;
+  bondSummary?: {
+    pairKey: string;
+    tagId: string;
+    tagLabel: string;
+    bondPoints: number;
+    giftBondPoints: number;
+    guardBondPoints: number;
+    giftCoinsTotal: number;
+    giftCoinRemainder: number;
+    coinsToNextGiftPoint: number;
+    guardDateKey: string;
+    guardPointsToday: number;
+    guardDailyCapPoints: number;
+    guardAccumulatedSec: number;
+    guardIntervalSeconds: number;
+    level: number;
+    maxLevel: number;
+    isMaxLevel: boolean;
+    currentLevelMinPoints: number;
+    nextLevelPoints: number | null;
+    pointsToNextLevel: number;
+    progressPct: number;
+    effectTier: {
+      level: number;
+      title: string;
+      description: string;
+    };
+    activityHistory: BffBondActivityRecord[];
+  } | null;
   isParticipant: boolean;
   pendingBreakRequest?: BffBreakRequestRecord | null;
   roomVisibility: {
@@ -164,23 +202,26 @@ export function buildSortedBffEntries(
   }
 
   const sortedTags = [...(savedTags || [])].sort((a, b) => {
-    const lvlA = a.tagLevel || computeRelationshipTagLevel(a.giftCoinsTotal ?? a.winningBid ?? 0).level;
-    const lvlB = b.tagLevel || computeRelationshipTagLevel(b.giftCoinsTotal ?? b.winningBid ?? 0).level;
+    const ptsA = getBffTagEffectiveBondPoints(a);
+    const ptsB = getBffTagEffectiveBondPoints(b);
+    const lvlA = a.tagLevel || computeBffBondLevel(ptsA).level;
+    const lvlB = b.tagLevel || computeBffBondLevel(ptsB).level;
     if (lvlB !== lvlA) return lvlB - lvlA;
+    if (ptsB !== ptsA) return ptsB - ptsA;
     const timeA = new Date(a.updatedAt || a.wonAt || 0).getTime();
     const timeB = new Date(b.updatedAt || b.wonAt || 0).getTime();
     return timeB - timeA;
   });
 
   for (const tag of sortedTags) {
-    const lvl = tag.tagLevel || computeRelationshipTagLevel(tag.giftCoinsTotal ?? tag.winningBid ?? 0).level;
+    const lvl = tag.tagLevel || computeBffBondLevel(getBffTagEffectiveBondPoints(tag)).level;
     const hidden = Boolean(tag.partnerHidden || tag.partnerName === 'Private');
     entries.push({
       kind: 'TAG',
       id: tag.id || `${tag.tagId}_${tag.partnerUid}`,
       tagId: tag.tagId,
       tagLabel: tag.tagLabel || getBffTagPalette(tag.tagId).label,
-      level: lvl,
+      level: Math.max(1, Math.min(BFF_MAX_BOND_LEVEL, lvl)),
       partnerUid: hidden ? '' : tag.partnerUid,
       partnerName: hidden ? 'Private' : tag.partnerName || 'Partner',
       partnerAvatar: hidden ? '' : tag.partnerAvatar || '',
@@ -248,78 +289,52 @@ export function BffCrystalCard({
   onClick?: () => void;
 }) {
   const isCp = entry.kind === 'CP';
-  const palette = isCp ? BFF_CP_PALETTE : getBffTagPalette(entry.tagId);
   const isOrnate = entry.level >= BFF_ORNATE_BORDER_MIN_LEVEL;
   const isGrid = variant === 'grid';
-  const emblemSize = isGrid ? 62 : 52;
-  const avatarSize = isGrid ? 38 : 34;
+  const emblemSize = isGrid ? 62 : 40;
+  const avatarSize = isGrid ? 38 : 26;
 
   return (
     <button
       type="button"
       onClick={onClick}
-      className={`group relative bg-transparent border-0 text-center select-none transition-transform hover:scale-[1.03] active:scale-[0.96] cursor-pointer w-full flex flex-col items-center justify-between px-0.5 ${
-        isGrid ? 'h-[148px] py-1.5' : 'h-[112px] py-1'
+      className={`group relative bg-transparent border-0 text-center select-none transition-transform hover:scale-[1.03] active:scale-[0.96] cursor-pointer w-full flex flex-col items-center justify-between px-0.5 overflow-visible ${
+        isGrid ? 'h-[154px] py-1.5' : 'h-[94px] py-0.5'
       }`}
     >
-      {/* Top compact level badge */}
-      <div
-        className={`relative z-10 px-2 py-0.5 rounded-full inline-flex items-center gap-0.5 max-w-[95%] backdrop-blur-sm ${
-          isOrnate
-            ? 'bg-amber-400/20 border border-[#FFE58F]/75 shadow-[0_0_10px_rgba(245,196,81,0.4)]'
-            : 'bg-black/35 border border-white/25'
-        }`}
-      >
+      {/* Clean unboxed level label */}
+      <div className="relative z-20 inline-flex items-center gap-1 max-w-[95%] bg-transparent">
         {isCp ? (
           <Heart className="w-2.5 h-2.5 text-[#FF8EC4] fill-[#FF8EC4] shrink-0" />
-        ) : (
-          <Sparkles
-            className={`w-2.5 h-2.5 shrink-0 ${
-              isOrnate ? 'text-[#FFE58F]' : 'text-white/90'
-            }`}
-          />
-        )}
+        ) : isOrnate ? (
+          <Crown className="w-2.5 h-2.5 text-[#FFE58F] shrink-0" />
+        ) : null}
         <span
-          className={`text-[9px] font-black tracking-wide leading-none whitespace-nowrap ${
-            isOrnate ? 'text-[#FFF4C2]' : 'text-white'
+          className={`${isGrid ? 'text-[10px]' : 'text-[9px]'} font-black tracking-wide leading-none whitespace-nowrap font-mono-num tabular-nums [text-shadow:0_1px_4px_rgba(0,0,0,0.92)] ${
+            isOrnate ? 'text-[#FFE58F]' : 'text-white/95'
           }`}
         >
-          {isCp ? `CP LV${entry.level}` : `LV${entry.level}`}
+          {isCp ? `CP Lv.${entry.level}` : `Lv.${entry.level}`}
         </span>
       </div>
 
-      {/* Floating 3D Tag / CP Heart Artwork with subtle radial ambient glow (no card rectangle) */}
-      <div className="relative flex items-center justify-center pointer-events-none my-auto">
-        <div
-          aria-hidden="true"
-          className="absolute rounded-full blur-md transition-opacity group-hover:opacity-100"
-          style={{
-            width: emblemSize * 1.08,
-            height: emblemSize * 1.08,
-            opacity: isOrnate ? 0.62 : 0.34,
-            background: isOrnate
-              ? 'radial-gradient(circle, rgba(248,201,82,0.55) 0%, rgba(248,201,82,0) 72%)'
-              : `radial-gradient(circle, ${palette.glowColor} 0%, transparent 74%)`,
-          }}
-        />
-        <div
-          className="relative z-10"
-          style={{
-            filter: isOrnate
-              ? 'drop-shadow(0 4px 12px rgba(248, 201, 82, 0.55))'
-              : 'drop-shadow(0 5px 10px rgba(0, 0, 0, 0.55))',
-          }}
-        >
-          {isCp ? (
-            <CpHeartEmblem level={entry.level} size={emblemSize} />
-          ) : (
+      {/* Transparent Floating 3D Tag + 10-Level Visual Effects (zero rectangular/pulsing box) */}
+      <div className="relative flex items-center justify-center pointer-events-none my-auto overflow-visible bg-transparent">
+        {isCp ? (
+          <CpHeartEmblem level={entry.level} size={emblemSize} />
+        ) : (
+          <BffTagVisualEffects
+            level={entry.level}
+            tagId={entry.tagId}
+            size={isGrid ? 'md' : 'sm'}
+          >
             <RelationshipTagIconSvg
               tagId={entry.tagId}
               size={emblemSize}
               variant="default"
             />
-          )}
-        </div>
+          </BffTagVisualEffects>
+        )}
       </div>
 
       {/* Partner Avatar & Username floating cleanly beneath the artwork */}
@@ -327,13 +342,13 @@ export function BffCrystalCard({
         <div
           className={`rounded-full overflow-hidden bg-[#141D2E] flex items-center justify-center shrink-0 ${
             isOrnate
-              ? 'ring-2 ring-[#FFE58F] shadow-[0_0_12px_rgba(248,201,82,0.55)]'
+              ? 'ring-2 ring-[#FFE58F] shadow-[0_0_10px_rgba(248,201,82,0.45)]'
               : 'ring-[1.5px] ring-white/90 shadow-[0_3px_8px_rgba(0,0,0,0.55)]'
           }`}
           style={{ width: avatarSize, height: avatarSize }}
         >
           {entry.partnerHidden ? (
-            <Lock className="w-4 h-4 text-white/80" />
+            <Lock className="w-3.5 h-3.5 text-white/80" />
           ) : (
             <RivoAvatar
               src={entry.partnerAvatar}
@@ -343,12 +358,16 @@ export function BffCrystalCard({
             />
           )}
         </div>
-        <p className="w-full text-center text-[11px] font-bold text-white leading-tight truncate [text-shadow:0_1px_4px_rgba(0,0,0,0.92)] px-0.5">
+        <p
+          className={`w-full text-center ${
+            isGrid ? 'text-[11px]' : 'text-[10px]'
+          } font-bold text-white leading-tight truncate [text-shadow:0_1px_4px_rgba(0,0,0,0.92)] px-0.5`}
+        >
           {entry.partnerHidden ? 'Private' : entry.partnerName}
         </p>
         {isGrid && (
           <span
-            className={`text-[9px] font-bold uppercase tracking-wider leading-none truncate max-w-full [text-shadow:0_1px_3px_rgba(0,0,0,0.9)] ${
+            className={`text-[9.5px] font-bold tracking-wide leading-none truncate max-w-full [text-shadow:0_1px_3px_rgba(0,0,0,0.9)] ${
               isOrnate ? 'text-[#FFE58F]' : 'text-white/80'
             }`}
           >
@@ -375,13 +394,13 @@ export function BffFadedEmptyProfileCard({
       type="button"
       onClick={onClick}
       aria-label={isOwnProfile ? 'Open My BFF to invite a friend' : 'View BFF'}
-      className="relative w-full h-[112px] bg-transparent border-0 hover:scale-[1.03] transition-transform flex flex-col items-center justify-between py-1.5 px-1 select-none cursor-pointer group"
+      className="relative w-full h-[94px] bg-transparent border-0 hover:scale-[1.03] transition-transform flex flex-col items-center justify-between py-1 px-1 select-none cursor-pointer group"
     >
-      <span className="text-[8px] font-bold tracking-wider text-white/35 uppercase">BFF</span>
-      <div className="w-10 h-10 rounded-full border border-dashed border-white/20 group-hover:border-[#FF6BAA]/55 bg-white/[0.03] flex items-center justify-center transition-colors">
-        <Heart className="w-4 h-4 text-white/30 group-hover:text-[#FF6BAA]/80 transition-colors" />
+      <span className="text-[7.5px] font-bold tracking-wider text-white/35 uppercase">BFF</span>
+      <div className="w-8 h-8 rounded-full border border-dashed border-white/20 group-hover:border-[#FF6BAA]/55 bg-white/[0.03] flex items-center justify-center transition-colors">
+        <Heart className="w-3.5 h-3.5 text-white/30 group-hover:text-[#FF6BAA]/80 transition-colors" />
       </div>
-      <span className="text-[10px] font-semibold text-white/40 group-hover:text-white/75 truncate max-w-full transition-colors">
+      <span className="text-[9.5px] font-semibold text-white/40 group-hover:text-white/75 truncate max-w-full transition-colors">
         {isOwnProfile ? 'Invite' : 'Empty'}
       </span>
     </button>
@@ -596,11 +615,25 @@ export function BffRelationshipPageModal({
     }
   };
 
+  const fallbackBondPts = !isCp ? getBffTagEffectiveBondPoints(entry.tag) : 0;
   const tagProgress = !isCp
-    ? computeRelationshipTagLevel(
-        Math.max(0, Number(entry.tag.giftCoinsTotal ?? entry.tag.winningBid ?? 0))
-      )
+    ? pairData?.bondSummary || {
+        ...computeBffBondLevel(fallbackBondPts),
+        giftBondPoints: Number(entry.tag.giftBondPoints ?? fallbackBondPts),
+        guardBondPoints: Number(entry.tag.guardBondPoints ?? 0),
+        giftCoinsTotal: Number(entry.tag.giftCoinsTotal ?? entry.tag.winningBid ?? 0),
+        giftCoinRemainder: Number(entry.tag.giftCoinRemainder ?? 0),
+        coinsToNextGiftPoint:
+          BFF_COINS_PER_BOND_POINT -
+          (Number(entry.tag.giftCoinRemainder ?? 0) % BFF_COINS_PER_BOND_POINT),
+        guardPointsToday: Number(entry.tag.guardPointsToday ?? 0),
+        guardDailyCapPoints: BFF_GUARD_DAILY_CAP_POINTS,
+        effectTier: getBffLevelEffectSpec(entry.level),
+        activityHistory: [] as BffBondActivityRecord[],
+      }
     : null;
+  const effectiveTagLevel = tagProgress ? tagProgress.level : entry.level;
+  const effectiveTierSpec = !isCp ? getBffLevelEffectSpec(effectiveTagLevel) : null;
 
   const giftRecipient =
     rivoUser?.uid === ownerDisplay.uid && !partnerHidden && partnerDisplay.uid
@@ -738,18 +771,10 @@ export function BffRelationshipPageModal({
         {/* Scrollable Content */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
           {/* Transparent Floating Bond Hero Showcase */}
-          <div className="relative py-2 px-1">
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-x-10 top-4 h-24 rounded-full blur-2xl opacity-40"
-              style={{
-                background: `radial-gradient(circle, ${palette.glowColor} 0%, transparent 72%)`,
-              }}
-            />
-
-            <div className="relative z-10 flex items-center justify-between gap-2">
+          <div className="relative py-2 px-1 overflow-visible">
+            <div className="relative z-10 flex items-center justify-between gap-2 overflow-visible">
               {/* Owner Avatar WITH Frame */}
-              <div className="flex flex-col items-center gap-1.5 w-[104px] min-w-0">
+              <div className="flex flex-col items-center gap-1.5 w-[100px] min-w-0">
                 <AvatarWithFrame
                   avatar={ownerDisplay.avatarUrl}
                   name={ownerDisplay.username}
@@ -762,28 +787,41 @@ export function BffRelationshipPageModal({
                 </p>
               </div>
 
-              {/* Center Floating 3D Tag / CP Heart + Level Pill */}
-              <div className="flex flex-col items-center gap-1.5 shrink-0">
-                <div style={{ filter: 'drop-shadow(0 8px 16px rgba(0,0,0,0.55))' }}>
-                  {isCp ? (
+              {/* Center Transparent Floating 3D Tag + 10-Level Effect */}
+              <div className="flex flex-col items-center gap-1.5 shrink-0 overflow-visible">
+                {isCp ? (
+                  <div style={{ filter: 'drop-shadow(0 8px 16px rgba(0,0,0,0.55))' }}>
                     <CpHeartEmblem level={entry.level} size={66} />
-                  ) : (
-                    <RelationshipTagIconSvg tagId={entry.tagId} size={66} variant="default" />
-                  )}
-                </div>
-                <span
-                  className={`px-2.5 py-0.5 rounded-full text-[10px] font-black tracking-wide border ${
-                    isOrnate
-                      ? 'bg-amber-400/20 border-[#FFE89C] text-[#FFF7D1]'
-                      : 'bg-white/[0.08] border-white/25 text-white'
+                  </div>
+                ) : (
+                  <BffTagVisualEffects
+                    level={effectiveTagLevel}
+                    tagId={entry.tagId}
+                    size="lg"
+                  >
+                    <RelationshipTagIconSvg tagId={entry.tagId} size={68} variant="default" />
+                  </BffTagVisualEffects>
+                )}
+                <p
+                  className={`text-[11px] font-black tracking-wide font-mono-num tabular-nums ${
+                    isOrnate || effectiveTagLevel >= BFF_ORNATE_BORDER_MIN_LEVEL
+                      ? 'text-[#FFE58F]'
+                      : 'text-white'
                   }`}
                 >
-                  {isCp ? `CP LV ${entry.level}` : `${entry.tagLabel.toUpperCase()} · LV ${entry.level}`}
-                </span>
+                  {isCp
+                    ? `CP Lv.${entry.level}`
+                    : `${entry.tagLabel} · Lv.${effectiveTagLevel}/${BFF_MAX_BOND_LEVEL}`}
+                </p>
+                {effectiveTierSpec && (
+                  <p className="text-[10px] font-medium text-[#C7D0DA] text-center">
+                    {effectiveTierSpec.title}
+                  </p>
+                )}
               </div>
 
               {/* Partner Avatar WITH Frame (or Private Lock) */}
-              <div className="flex flex-col items-center gap-1.5 w-[104px] min-w-0">
+              <div className="flex flex-col items-center gap-1.5 w-[100px] min-w-0">
                 {partnerHidden ? (
                   <div className="w-[60px] h-[60px] rounded-full bg-black/30 border-2 border-white/30 flex items-center justify-center my-2">
                     <Lock className="w-5 h-5 text-white/80" />
@@ -810,8 +848,8 @@ export function BffRelationshipPageModal({
             </div>
           </div>
 
-          {/* Level & Progress Bar */}
-          <div className="rounded-2xl bg-[#080D18] border border-[#24364A] p-3.5 space-y-2">
+          {/* 10-Level Bond & Guard Progress */}
+          <div className="rounded-2xl bg-[#080D18] border border-[#24364A] p-3.5 space-y-2.5">
             {isCp ? (
               <>
                 <div className="flex items-center justify-between text-xs">
@@ -833,25 +871,87 @@ export function BffRelationshipPageModal({
               </>
             ) : tagProgress ? (
               <>
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-[#91A1B5]">Bond Progress</span>
-                  <span className="font-mono-num font-bold text-white">
-                    {tagProgress.nextLevelCoins === null
-                      ? `MAX LV ${tagProgress.level}`
-                      : `LV ${tagProgress.level} → LV ${tagProgress.level + 1}`}
+                <div className="flex items-center justify-between text-xs gap-2">
+                  <span className="text-[#91A1B5]">Shared BFF Bond</span>
+                  <span className="font-mono-num tabular-nums font-bold text-white">
+                    {tagProgress.nextLevelPoints === null
+                      ? `MAX Lv.${BFF_MAX_BOND_LEVEL} · ${tagProgress.bondPoints.toLocaleString('en-IN')} pts`
+                      : `Lv.${tagProgress.level} → Lv.${tagProgress.level + 1} · ${tagProgress.bondPoints.toLocaleString('en-IN')} / ${tagProgress.nextLevelPoints.toLocaleString('en-IN')} pts`}
                   </span>
                 </div>
                 <div className="h-2 rounded-full bg-[#152133] overflow-hidden">
                   <div
-                    className="h-full rounded-full bg-gradient-to-r from-[#FF6BAA] to-[#9B6BFF]"
+                    className={`h-full rounded-full ${
+                      tagProgress.level >= BFF_ORNATE_BORDER_MIN_LEVEL
+                        ? 'bg-gradient-to-r from-[#F5C451] to-[#F59E0B]'
+                        : 'bg-gradient-to-r from-[#FF6BAA] to-[#9B6BFF]'
+                    }`}
                     style={{ width: `${Math.max(4, tagProgress.progressPct)}%` }}
                   />
                 </div>
-                <p className="text-[11px] text-[#91A1B5]">
-                  {tagProgress.nextLevelCoins === null
-                    ? 'Maximum BFF level achieved!'
-                    : `${Math.max(0, tagProgress.nextLevelCoins - tagProgress.currentCoins).toLocaleString('en-IN')} more gift coins to reach Lv${tagProgress.level + 1}`}
+                <p className="text-[11px] text-[#91A1B5] font-mono-num tabular-nums">
+                  {tagProgress.nextLevelPoints === null
+                    ? 'Exclusive Legendary Level 10 bond unlocked!'
+                    : `${tagProgress.pointsToNextLevel.toLocaleString('en-IN')} more bond pts to reach Lv.${tagProgress.level + 1}`}
                 </p>
+
+                <div className="pt-2 border-t border-white/10 grid grid-cols-2 gap-2.5 text-[11px]">
+                  <div>
+                    <p className="text-[#91A1B5]">Gifts ({BFF_COINS_PER_BOND_POINT} coins = 1 pt)</p>
+                    <p className="font-mono-num tabular-nums font-bold text-white">
+                      {tagProgress.giftBondPoints.toLocaleString('en-IN')} pts
+                    </p>
+                    <p className="text-[10px] text-[#91A1B5] font-mono-num tabular-nums">
+                      {tagProgress.coinsToNextGiftPoint} coins to next pt
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[#91A1B5]">
+                      Guard ({BFF_GUARD_POINTS_PER_INTERVAL} pts / {BFF_GUARD_INTERVAL_MINUTES}m)
+                    </p>
+                    <p className="font-mono-num tabular-nums font-bold text-white">
+                      {tagProgress.guardBondPoints.toLocaleString('en-IN')} pts
+                    </p>
+                    <p className="text-[10px] text-[#FFE58F] font-mono-num tabular-nums">
+                      Today: {tagProgress.guardPointsToday}/{tagProgress.guardDailyCapPoints} pts
+                    </p>
+                  </div>
+                </div>
+
+                {effectiveTierSpec && (
+                  <p className="pt-1.5 border-t border-white/10 text-[11px] text-[#C7D0DA]">
+                    <span className="font-semibold text-[#FFE58F]">
+                      Lv.{effectiveTagLevel} Effect: {effectiveTierSpec.title}
+                    </span>
+                    {' · '}
+                    <span>{effectiveTierSpec.description}</span>
+                  </p>
+                )}
+
+                {tagProgress.activityHistory && tagProgress.activityHistory.length > 0 && (
+                  <div className="pt-2 border-t border-white/10 space-y-1">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-[#91A1B5]">
+                      Recent Bond Activity
+                    </p>
+                    <div className="space-y-1 max-h-[104px] overflow-y-auto pr-0.5">
+                      {tagProgress.activityHistory.slice(0, 6).map((act) => (
+                        <div
+                          key={act.id}
+                          className="flex items-center justify-between gap-2 text-[10.5px]"
+                        >
+                          <span className="text-[#C7D0DA] truncate">{act.description}</span>
+                          <span
+                            className={`font-mono-num tabular-nums font-bold shrink-0 ${
+                              act.pointsDelta < 0 ? 'text-rose-300' : 'text-emerald-300'
+                            }`}
+                          >
+                            {act.pointsDelta > 0 ? `+${act.pointsDelta}` : act.pointsDelta} pts
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </>
             ) : null}
           </div>
@@ -1728,7 +1828,7 @@ export function BffFullPageModal({
                 </p>
                 <p className="text-xs text-[#91A1B5] max-w-[240px] mx-auto">
                   {isOwnProfile
-                    ? 'Invite your favorite RIVO friends to build Lv1–Lv20 BFF bonds.'
+                    ? `Invite your favorite RIVO friends to build Lv1–Lv${BFF_MAX_BOND_LEVEL} BFF bonds.`
                     : `Be the first to invite ${targetUser.username} to be your BFF!`}
                 </p>
               </div>
@@ -2375,7 +2475,7 @@ export function BffFullPageModal({
                 <strong className="text-white">One Bond per Friend:</strong> Hold one BFF tag with each partner. Invitations are free and start at Lv1.
               </li>
               <li>
-                <strong className="text-white">Leveling Up:</strong> Send gifts to level up your bond. Bonds at <strong className="text-[#F5C451]">Lv6+</strong> gain a golden halo aura.
+                <strong className="text-white">10-Level Bond System:</strong> Every {BFF_COINS_PER_BOND_POINT} gift coins exchanged add 1 bond point, and spending {BFF_GUARD_INTERVAL_MINUTES} minutes together in the same voice room awards {BFF_GUARD_POINTS_PER_INTERVAL} guard bond points (up to {BFF_GUARD_DAILY_CAP_POINTS} guard points/day). Level up from Lv.1 to <strong className="text-[#F5C451]">Legendary Lv.{BFF_MAX_BOND_LEVEL}</strong> to unlock progressive glows, sparkles, magical wings, golden particles, and royal crests!
               </li>
               <li>
                 <strong className="text-white">Breaking a Tag:</strong> Choose <strong className="text-white">Free Break</strong> (0 coins, waits for partner approval in Requests) or <strong className="text-rose-300">Force Break</strong> ({BFF_FORCE_BREAK_COST} coins, ends instantly on both profiles).

@@ -925,6 +925,9 @@ export function joinOrApplyFamily(params: {
   if (findUserFamily(user.uid, nowMs)) {
     throw new Error('You are already in a Family. Leave your current Family before joining another.');
   }
+  if (fam.adminSuspended) {
+    throw new Error('This Family is temporarily suspended by RIVO moderation.');
+  }
   if ((fam.bannedUids || []).includes(user.uid)) {
     throw new Error('You cannot join this Family because you were banned by its admins.');
   }

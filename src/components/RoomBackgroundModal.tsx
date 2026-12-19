@@ -121,7 +121,7 @@ export function RoomBackgroundModal({
   const canManageCustom =
     isLevel10 && (isOwner || (leadershipDelegated && (myRole === 'CO_OWNER' || myRole === 'ADMIN')));
   const isPlatformModerator = Boolean(
-    adminRole === 'SUPER_ADMIN' || adminRole === 'MODERATOR'
+    adminRole === 'SUPER_ADMIN' || adminRole === 'ADMIN' || adminRole === 'MODERATOR'
   );
   const canManageCover =
     isOwner || (isAdvanced && leadershipDelegated && (myRole === 'CO_OWNER' || myRole === 'ADMIN'));

@@ -50,7 +50,8 @@ async function run() {
     const unconfStatus = getVoiceProviderStatus();
     assert.equal(unconfStatus.provider, 'agora');
     assert.equal(unconfStatus.configured, false);
-    assert.equal(unconfStatus.error, 'Voice is not configured');
+    assert.ok(unconfStatus.error?.startsWith('Voice is not configured'));
+    assert.deepEqual(unconfStatus.missingEnv, ['AGORA_APP_ID', 'AGORA_APP_CERTIFICATE']);
     assert.deepEqual(unconfStatus.requiredEnv, ['AGORA_APP_ID', 'AGORA_APP_CERTIFICATE']);
 
     const unconfToken = await issueVoiceRoomToken({
@@ -61,7 +62,7 @@ async function run() {
     });
     assert.equal(unconfToken.configured, false);
     assert.equal(unconfToken.token, undefined, 'Must never issue a fake token when unconfigured');
-    assert.equal(unconfToken.error, 'Voice is not configured');
+    assert.ok(unconfToken.error?.startsWith('Voice is not configured'));
 
     // 3. Seed 3 QA users (simulating 3 phones on different networks: 2 speakers + 1 listener)
     const makeUser = (uid: string, username: string) => ({

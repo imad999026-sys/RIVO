@@ -1,7 +1,9 @@
 export type AdminRole =
   | 'SUPER_ADMIN'
+  | 'ADMIN'
   | 'FINANCE_ADMIN'
   | 'MODERATOR'
+  | 'SUPPORT_STAFF'
   | 'GIFT_MANAGER'
   | 'EVENT_MANAGER';
 
@@ -134,8 +136,10 @@ export interface RivoUserRecord {
   referralCount?: number;
   dailyLogin?: {
     streakDay: number;
+    cycleStartDateIst?: string | null;
     lastClaimDateIst: string | null;
     claimedDays: number[];
+    skippedDays?: number[];
     history?: {
       dateIst: string;
       day: number;
@@ -674,7 +678,7 @@ export interface GiftReturnRewardRecord {
 export interface CharmProgressionRecord {
   id: string;
   uid: string;
-  source: 'GIFT_RECEIVED' | 'GIFT_RETURN_REWARD';
+  source: 'GIFT_RECEIVED' | 'GIFT_RETURN_REWARD' | 'ADMIN_ADJUSTMENT';
   referenceId: string;
   deltaCharmPoints: number;
   charmPointsBefore: number;
@@ -1246,10 +1250,26 @@ export interface LevelUpEventPayload {
 }
 
 export interface GameEntryModeConfig {
+  id?: string;
   entryFeeCoins: number;
   winningPrizeCoins: number;
   enabled: boolean;
   label: string;
+}
+
+export interface GamePerTitleRuleConfig {
+  enabled: boolean;
+  minPlayers: number;
+  maxPlayers: number;
+  turnTimeoutSec: number;
+  offlineForfeitSec: number;
+  pauseAllowed: boolean;
+  defaultVisibility?: 'PUBLIC' | 'PRIVATE';
+  allowPrivate?: boolean;
+  allowPublic?: boolean;
+  matchDurationSec?: number;
+  voiceEnabled?: boolean;
+  allowedModes?: string[];
 }
 
 export interface GameConfigState {
@@ -1257,8 +1277,117 @@ export interface GameConfigState {
   platformRewardPoolBalance: number;
   minPlayers: number;
   maxPlayers: number;
+  voiceChatGlobalEnabled?: boolean;
+  gameRules?: Record<string, GamePerTitleRuleConfig>;
   updatedBy: string | null;
   updatedAt: string | null;
+}
+
+export type QuizCategoryName =
+  | 'General Knowledge'
+  | 'Science'
+  | 'Mathematics'
+  | 'Sports'
+  | 'Technology'
+  | 'Entertainment';
+
+export type QuizDifficultyTier = 'EASY' | 'MEDIUM' | 'HARD';
+
+export interface AdminQuizQuestionRecord {
+  id: string;
+  category: QuizCategoryName | string;
+  difficulty: QuizDifficultyTier;
+  prompt: string;
+  options: [string, string, string, string];
+  correctIndex: 0 | 1 | 2 | 3;
+  approved: boolean;
+  createdBy?: string | null;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface GameTournamentParticipant {
+  uid: string;
+  username: string;
+  avatarUrl: string;
+  score: number;
+  joinedAt: string;
+}
+
+export interface GameTournamentRecord {
+  id: string;
+  title: string;
+  description: string;
+  gameId: string;
+  mode: 'FREE' | 'PAID';
+  entryFeeCoins: number;
+  prizePoolCoins: number;
+  maxParticipants: number;
+  participants: GameTournamentParticipant[];
+  status: 'UPCOMING' | 'LIVE' | 'COMPLETED' | 'CANCELLED';
+  startsAt: string;
+  endsAt: string;
+  winnerUid?: string | null;
+  winnerName?: string | null;
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface GameAnnouncementRecord {
+  id: string;
+  title: string;
+  body: string;
+  gameId: string; // 'ALL' or PlayTogetherGameId
+  severity: 'INFO' | 'EVENT' | 'WARNING';
+  active: boolean;
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface GameSuspiciousActivityRecord {
+  id: string;
+  uid: string;
+  username: string;
+  gameId: string;
+  roomId: string;
+  roomCode: string;
+  reason: string;
+  severity: 'LOW' | 'MEDIUM' | 'HIGH';
+  details: string;
+  reviewed: boolean;
+  reviewedBy?: string | null;
+  createdAt: string;
+}
+
+export interface GameCrashLogRecord {
+  id: string;
+  uid?: string | null;
+  username?: string | null;
+  gameId: string;
+  roomId?: string | null;
+  message: string;
+  stack?: string;
+  userAgent?: string;
+  acknowledged: boolean;
+  createdAt: string;
+}
+
+export interface GameAssetToggleConfig {
+  disabledKartTracks: string[];
+  disabledFishingLocations: string[];
+  disabledBoardThemes: string[];
+  updatedBy?: string | null;
+  updatedAt?: string | null;
+}
+
+export interface UserPerGameStats {
+  matchesPlayed: number;
+  wins: number;
+  losses: number;
+  draws: number;
+  elo: number;
+  bestScore: number;
+  lastPlayedAt: string | null;
 }
 
 export interface AnimatedFrameItem {
@@ -1341,8 +1470,10 @@ export interface DailyTaskChestStatus {
 
 export interface DailyLoginStatusPayload {
   istDateKey: string;
+  cycleStartDateIst?: string;
   streakDay: number; // 1..7 (active day to claim or just claimed)
   claimedDays: number[]; // days already claimed in this 7-day cycle
+  skippedDays: number[]; // missed days in this 7-day cycle (never auto-granted)
   canClaimToday: boolean;
   alreadyClaimedToday: boolean;
   streakResetNotice: boolean;
@@ -2020,6 +2151,8 @@ export interface RivoFamilyRecord {
   creationFeeCoins: number;
   visibility: 'PUBLIC';
   walletTransactionId?: string;
+  adminSuspended?: boolean;
+  adminSuspensionReason?: string | null;
   createdAt: string;
   updatedAt?: string;
 }
@@ -2326,6 +2459,7 @@ export interface VoiceDiagnosticsSnapshot {
   localAudioLevel: number;
   subscribedUsers: VoiceSubscribedUserStats[];
   lastError: string | null;
+  missingEnv?: string[];
   tokenExpiresAtMs: number | null;
 }
 

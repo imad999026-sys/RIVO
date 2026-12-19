@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
-  Bot,
   Car,
   ChevronDown,
   ChevronUp,
@@ -70,7 +69,6 @@ interface GameDetailPageProps {
   onQuickMatch: (gameId: PlayTogetherGameId, mode: 'FREE' | 'PAID', entryFeeCoins: number) => void;
   onJoinWithCode: (code: string, password?: string) => void;
   onCreateCustomRoom: (options: CustomRoomLaunchOptions) => void;
-  onStartPractice: (gameId: PlayTogetherGameId) => void;
   onOpenUserProfile?: (uid: string) => void;
   onOpenGarage?: () => void;
 }
@@ -132,7 +130,6 @@ export function GameDetailPage({
   onQuickMatch,
   onJoinWithCode,
   onCreateCustomRoom,
-  onStartPractice,
   onOpenUserProfile,
   onOpenGarage,
 }: GameDetailPageProps) {
@@ -472,7 +469,7 @@ export function GameDetailPage({
                   }`}
                 >
                   <div className="flex items-center justify-between text-xs font-extrabold">
-                    <span>Free Arena (Practice)</span>
+                    <span>Free Arena (Friendly)</span>
                     <span className="text-emerald-300">0 Coins</span>
                   </div>
                   <p className="text-[11px] text-[#CBD5E1] mt-1">
@@ -727,34 +724,6 @@ export function GameDetailPage({
                 </form>
               )}
             </div>
-          </section>
-
-          {/* Separate Practice vs Bots Card (Free, Zero Rewards) */}
-          <section className="rounded-[22px] bg-[#0D1522] border border-[#24364A] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex items-start gap-3.5 min-w-0">
-              <div className="w-11 h-11 rounded-2xl bg-slate-700/40 border border-slate-500/35 flex items-center justify-center shrink-0">
-                <Bot className="w-5 h-5 text-slate-200" />
-              </div>
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="text-sm font-display font-black text-white">Practice vs bots</h3>
-                  <span className="px-2 py-0.5 rounded-md bg-white/[0.06] border border-white/10 text-[10px] font-bold uppercase tracking-wider text-[#91A1B5]">
-                    Practice · XP &amp; Tasks Only
-                  </span>
-                </div>
-                <p className="text-xs text-[#8EA0B8] mt-0.5 leading-relaxed">
-                  Train with bots labeled &quot;Practice&quot;. Zero entry fee and zero coin prizes — XP and daily tasks still count.
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => onStartPractice(game.id)}
-              className="shrink-0 min-h-[44px] px-5 rounded-xl bg-white/[0.07] hover:bg-white/[0.13] border border-white/15 disabled:opacity-45 text-white text-xs font-extrabold cursor-pointer active:scale-[0.98] transition"
-            >
-              Start Practice
-            </button>
           </section>
         </div>
       )}

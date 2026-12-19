@@ -235,8 +235,7 @@ export function createSpaceTraitorState(
     players[p.uid] = {
       uid: p.uid,
       username: p.username,
-      isBot: Boolean(p.isBot),
-      botLabel: p.botLabel,
+      isBot: false,
       slotIndex: idx,
       suitColor: suit.suitHex,
       accentColor: suit.accentHex,
@@ -255,9 +254,6 @@ export function createSpaceTraitorState(
       assignedTaskIds: assigned,
       completedTaskIds: [],
       lastUpdateMs: nowMs,
-      botTargetWaypointIdx: idx % SHIP_BOT_WAYPOINTS.length,
-      botPauseUntilMs: nowMs + INTRO_DURATION_MS + ROLE_REVEAL_DURATION_MS + 1200,
-      botNextTaskAtMs: nowMs + 22000 + idx * 3500,
     };
   });
 
@@ -268,7 +264,7 @@ export function createSpaceTraitorState(
     roleByUid,
     players,
     tasksCompleted: 0,
-    tasksGoal: Math.max(8, Math.min(18, Math.round(crewTaskTotal * 0.65))),
+    tasksGoal: Math.max(4, Math.min(18, Math.round(crewTaskTotal * 0.65))),
     sabotage: null,
     sabotageCooldownUntilMs: nowMs + INTRO_DURATION_MS + ROLE_REVEAL_DURATION_MS + 10000,
     stasisCooldownByUid,
@@ -298,27 +294,28 @@ export function serializeSpaceTraitorForViewer(
           .map(([uid]) => uid)
       : [];
 
+  const viewerAlive = Boolean(st.players[viewerUid]?.alive);
   const safePlayers: SafeSpaceTraitorView['players'] = {};
   for (const [uid, p] of Object.entries(st.players)) {
+    const hideSpectatorGhost = viewerAlive && !isOver && !p.alive && uid !== viewerUid;
     safePlayers[uid] = {
       uid: p.uid,
       username: p.username,
-      isBot: p.isBot,
-      botLabel: p.botLabel,
+      isBot: false,
       slotIndex: p.slotIndex,
       suitColor: p.suitColor,
       accentColor: p.accentColor,
       colorName: p.colorName,
       alive: p.alive,
       lifeState: p.lifeState,
-      x: p.x,
-      z: p.z,
+      x: hideSpectatorGhost ? 9999 : p.x,
+      z: hideSpectatorGhost ? 9999 : p.z,
       yaw: p.yaw,
-      speed: p.speed,
-      sprinting: p.sprinting,
+      speed: hideSpectatorGhost ? 0 : p.speed,
+      sprinting: hideSpectatorGhost ? false : p.sprinting,
       roomId: p.roomId,
-      activeEmote: p.activeEmote,
-      emoteUntilMs: p.emoteUntilMs,
+      activeEmote: hideSpectatorGhost ? null : p.activeEmote,
+      emoteUntilMs: hideSpectatorGhost ? 0 : p.emoteUntilMs,
       assignedTaskIds: uid === viewerUid ? [...p.assignedTaskIds] : [],
       completedTaskIds: uid === viewerUid ? [...p.completedTaskIds] : [],
     };
@@ -726,11 +723,6 @@ export function processSpaceTraitorAction(
       endsAtMs: nowMs + MEETING_DURATION_MS,
       votes: {},
     };
-    for (const p of Object.values(st.players)) {
-      if (p.isBot && p.alive) {
-        p.botVoteAtMs = nowMs + 3200 + crypto.randomInt(0, 4500);
-      }
-    }
     st.lastEventText = `${actor.username} called an Emergency Meeting!`;
     st.eventSeq += 1;
     return { endedNow: false };
@@ -759,11 +751,6 @@ export function processSpaceTraitorAction(
       endsAtMs: nowMs + MEETING_DURATION_MS,
       votes: {},
     };
-    for (const p of Object.values(st.players)) {
-      if (p.isBot && p.alive) {
-        p.botVoteAtMs = nowMs + 3200 + crypto.randomInt(0, 4500);
-      }
-    }
     st.lastEventText = `${actor.username} reported ${beacon.victimName}'s stasis beacon!`;
     st.eventSeq += 1;
     return { endedNow: false };
@@ -779,7 +766,7 @@ export function processSpaceTraitorMove(
 ): void {
   if (st.phase !== 'EXPLORE') return;
   const p = st.players[uid];
-  if (!p || !p.alive || p.isBot) return;
+  if (!p) return;
 
   const nowMs = Date.now();
   const dtSec = Math.max(0.03, Math.min(0.45, (nowMs - p.lastUpdateMs) / 1000));
@@ -844,27 +831,7 @@ export function tickSpaceTraitorState(
   }
 
   if (st.phase === 'MEETING' && st.meeting) {
-    // Practice bots cast votes naturally during meetings
     const aliveList = Object.values(st.players).filter((p) => p.alive);
-    let anyBotVoted = false;
-    for (const bot of aliveList) {
-      if (!bot.isBot || st.meeting.votes[bot.uid]) continue;
-      if (bot.botVoteAtMs && nowMs >= bot.botVoteAtMs) {
-        const candidates = aliveList.filter((c) => c.uid !== bot.uid);
-        if (candidates.length > 0 && crypto.randomInt(0, 10) < 6) {
-          const pick = candidates[crypto.randomInt(0, candidates.length)];
-          st.meeting.votes[bot.uid] = pick.uid;
-        } else {
-          st.meeting.votes[bot.uid] = 'SKIP';
-        }
-        anyBotVoted = true;
-      }
-    }
-    if (anyBotVoted) {
-      st.eventSeq += 1;
-      phaseChanged = true;
-    }
-
     const allVoted = aliveList.every((p) => Boolean(st.meeting?.votes[p.uid]));
     if (allVoted || nowMs >= st.meeting.endsAtMs) {
       resolveMeetingVotes(st, nowMs);
@@ -895,58 +862,7 @@ export function tickSpaceTraitorState(
     return { phaseChanged: true, endedNow: false };
   }
 
-  // Practice bot roaming + gentle task progress in EXPLORE
   if (st.phase === 'EXPLORE') {
-    for (const p of Object.values(st.players)) {
-      if (!p.isBot || !p.alive) continue;
-      const dtSec = Math.max(0.03, Math.min(0.2, (nowMs - p.lastUpdateMs) / 1000));
-      p.lastUpdateMs = nowMs;
-
-      if (p.botPauseUntilMs && nowMs < p.botPauseUntilMs) {
-        p.speed = 0;
-        continue;
-      }
-
-      const wpIdx = p.botTargetWaypointIdx ?? 0;
-      const wp = SHIP_BOT_WAYPOINTS[wpIdx % SHIP_BOT_WAYPOINTS.length];
-      const dx = wp.x - p.x;
-      const dz = wp.z - p.z;
-      const dist = Math.hypot(dx, dz);
-
-      if (dist < 1.15) {
-        p.botTargetWaypointIdx = (wpIdx + 1 + crypto.randomInt(0, 3)) % SHIP_BOT_WAYPOINTS.length;
-        p.botPauseUntilMs = nowMs + 1400 + crypto.randomInt(0, 2200);
-        p.speed = 0;
-        if (
-          st.roleByUid[p.uid] === 'CREW' &&
-          p.botNextTaskAtMs &&
-          nowMs >= p.botNextTaskAtMs &&
-          st.tasksCompleted < st.tasksGoal - 1
-        ) {
-          p.botNextTaskAtMs = nowMs + 18000 + crypto.randomInt(0, 10000);
-          st.tasksCompleted = Math.min(st.tasksGoal - 1, st.tasksCompleted + 1);
-          playerScores.set(p.uid, (playerScores.get(p.uid) || 0) + 20);
-          st.eventSeq += 1;
-          phaseChanged = true;
-        }
-      } else {
-        const botSpeed = 4.2;
-        const step = Math.min(dist, botSpeed * dtSec);
-        const nx = p.x + (dx / dist) * step;
-        const nz = p.z + (dz / dist) * step;
-        const resolved = resolveShipMovement(p.x, p.z, nx, nz);
-        if (Math.hypot(resolved.x - p.x, resolved.z - p.z) < 0.02) {
-          p.botTargetWaypointIdx = 0;
-        } else {
-          p.x = resolved.x;
-          p.z = resolved.z;
-          p.yaw = Math.atan2(dx, dz);
-          p.speed = botSpeed;
-          p.roomId = findShipRoomAt(resolved.x, resolved.z);
-        }
-      }
-    }
-
     const endedNow = checkSpaceTraitorVictory(st, nowMs);
     if (endedNow) {
       return { phaseChanged: true, endedNow: true };
@@ -956,7 +872,7 @@ export function tickSpaceTraitorState(
   return { phaseChanged, endedNow: false };
 }
 
-/** Build a lightweight 15 Hz broadcast snapshot with ZERO role data */
+/** Build a lightweight 15 Hz broadcast snapshot with ZERO role data & spectator ghost masking */
 export function buildSpaceTraitorMovementSnapshot(roomId: string, st: SpaceTraitorRoomState) {
   const players: Record<
     string,
@@ -974,15 +890,15 @@ export function buildSpaceTraitorMovementSnapshot(roomId: string, st: SpaceTrait
   > = {};
   for (const [uid, p] of Object.entries(st.players)) {
     players[uid] = {
-      x: Number(p.x.toFixed(2)),
-      z: Number(p.z.toFixed(2)),
+      x: p.alive ? Number(p.x.toFixed(2)) : 9999,
+      z: p.alive ? Number(p.z.toFixed(2)) : 9999,
       yaw: Number(p.yaw.toFixed(3)),
-      speed: Number(p.speed.toFixed(2)),
-      sprinting: p.sprinting,
+      speed: p.alive ? Number(p.speed.toFixed(2)) : 0,
+      sprinting: p.alive ? p.sprinting : false,
       roomId: p.roomId,
       alive: p.alive,
       lifeState: p.lifeState,
-      activeEmote: p.activeEmote,
+      activeEmote: p.alive ? p.activeEmote : null,
     };
   }
   return {

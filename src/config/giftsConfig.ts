@@ -5,7 +5,7 @@
  * plus the 8 Relationship Tag gifts for the Tags tab.
  *
  * Economy Defaults (shown ONLY in chat cards — NEVER in gift animations):
- * - Receiver RIVO Coins = random 30%–60% of total send price, capped at 5,000 per send (server-side CSPRNG)
+ * - Receiver RIVO Coins = fixed 35% of total send price (for unit price > 50), capped at 5,000 per send (deterministic, non-random)
  * - Receiver Charm = floor(totalPrice * 0.2) (10 charm per 50 coins)
  * - CP / Marriage Partner gifts: 0 RIVO Coins, 0 Charm (Love points + CP level only)
  */
@@ -14,7 +14,7 @@ import { GIFT_ASSET_MAP } from './assetMap';
 import { RIVO_ECONOMY_CONFIG, calculateGiftReturnBounds } from './economyConfig';
 
 export const DEFAULT_GIFT_CHARM_MULTIPLIER = RIVO_ECONOMY_CONFIG.giftReturns.charmMultiplier;
-export const DEFAULT_RECEIVER_COIN_RATE = RIVO_ECONOMY_CONFIG.giftReturns.coinReturnMaxPct;
+export const DEFAULT_RECEIVER_COIN_RATE = RIVO_ECONOMY_CONFIG.giftReturns.coinReturnFixedPct;
 
 /**
  * Multi-send combo multipliers shown across Voice Rooms, Private Chats, and Profile Gift Sheets.
@@ -957,8 +957,8 @@ export function resolveGiftUnitCharm(gift: GiftPricingInput): number {
 }
 
 /**
- * Resolves the max receiver RIVO Coins bound for 1 unit of a gift.
- * Actual payout per send is rolled randomly server-side between coinReturnMinPct and coinReturnMaxPct (capped at 5,000).
+ * Resolves the exact deterministic receiver RIVO Coins reward for 1 unit of a gift:
+ * 0 for gifts priced <= 50 coins, otherwise fixed 35% capped at 5,000 and strictly < price.
  */
 export function resolveGiftUnitCoinReward(gift: GiftPricingInput): number {
   const safePrice = Math.max(0, Math.floor(Number(gift.price) || 0));

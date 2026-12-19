@@ -4,6 +4,9 @@ import {
   Copy,
   Maximize2,
   MessageSquare,
+  Pause,
+  Play,
+  RotateCcw,
   Send,
   Settings,
   SlidersHorizontal,
@@ -63,6 +66,11 @@ interface FullscreenLandscapeMatchShellProps {
   players?: GameVoicePlayerRef[];
   myUid?: string;
   showQualityControl?: boolean;
+  isPaused?: boolean;
+  isHost?: boolean;
+  onPauseMatch?: () => void;
+  onResumeMatch?: () => void;
+  onRestartMatch?: () => void;
   onLeaveConfirm: () => void;
   onSendChat?: (text: string) => void;
   onSendEmote?: (emoteId: string) => void;
@@ -89,6 +97,11 @@ export function FullscreenLandscapeMatchShell({
   players = [],
   myUid = '',
   showQualityControl = true,
+  isPaused = false,
+  isHost = false,
+  onPauseMatch,
+  onResumeMatch,
+  onRestartMatch,
   onLeaveConfirm,
   onSendChat,
   onSendEmote,
@@ -366,7 +379,7 @@ export function FullscreenLandscapeMatchShell({
           )}
         </div>
 
-        {/* Right: Match Voice HUD + Settings + Chat/Emote */}
+        {/* Right: Match Voice HUD + Pause/Resume + Settings + Chat/Emote */}
         <div className="flex items-center gap-2 shrink-0">
           {voice && (
             <GameVoiceControls
@@ -375,6 +388,22 @@ export function FullscreenLandscapeMatchShell({
               myUid={myUid}
               compact
             />
+          )}
+
+          {!isFinished && isHost && (onPauseMatch || onResumeMatch) && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => (isPaused ? onResumeMatch?.() : onPauseMatch?.())}
+              aria-label={isPaused ? 'Resume match' : 'Pause match'}
+              className={`w-8 h-8 rounded-lg border inline-flex items-center justify-center cursor-pointer transition active:scale-95 ${
+                isPaused
+                  ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200'
+                  : 'bg-[#121D30] hover:bg-[#1B2B45] border-[#2C425E] text-amber-200'
+              }`}
+            >
+              {isPaused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
+            </button>
           )}
 
           <button
@@ -424,6 +453,33 @@ export function FullscreenLandscapeMatchShell({
       {/* Main Landscape Match Stage */}
       <main className="relative flex-1 min-h-0 min-w-0 w-full h-full overflow-hidden">
         {children}
+
+        {isPaused && !isFinished && (
+          <div className="absolute inset-0 z-40 bg-black/75 flex items-center justify-center p-4">
+            <div className="w-full max-w-xs rounded-2xl bg-[#0D1524] border border-[#F5C542]/50 p-5 text-center shadow-2xl space-y-3">
+              <div className="w-11 h-11 mx-auto rounded-xl bg-amber-500/20 border border-amber-400/50 flex items-center justify-center">
+                <Pause className="w-5 h-5 text-amber-300" />
+              </div>
+              <h3 className="text-base font-extrabold text-white">Match Paused</h3>
+              <p className="text-xs text-[#9BB0C9]">
+                {isHost
+                  ? 'Timers are frozen. Resume when everyone is ready.'
+                  : 'Waiting for the room host to resume the match.'}
+              </p>
+              {isHost && onResumeMatch && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={onResumeMatch}
+                  className="w-full h-10 rounded-xl bg-gradient-to-r from-emerald-500 to-emerald-400 text-slate-950 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Play className="w-4 h-4 fill-current" />
+                  <span>Resume Match</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
       </main>
 
       {/* Settings Popover (Sound, Haptics, 3D Quality Preset) */}
@@ -501,6 +557,21 @@ export function FullscreenLandscapeMatchShell({
                 {hapticsOn ? 'ON' : 'OFF'}
               </span>
             </button>
+
+            {!isFinished && isHost && mode === 'FREE' && onRestartMatch && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setSettingsOpen(false);
+                  onRestartMatch();
+                }}
+                className="w-full h-10 px-3 rounded-xl bg-[#080E1A] hover:bg-[#132036] border border-[#24364A] flex items-center justify-center gap-2 text-xs font-bold text-amber-200 cursor-pointer"
+              >
+                <RotateCcw className="w-4 h-4" />
+                <span>Restart Match</span>
+              </button>
+            )}
           </div>
         </div>
       )}

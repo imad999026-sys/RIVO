@@ -1,19 +1,23 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BarChart3,
   Car,
   Check,
   Copy,
   Crown,
+  Fish,
   Flame,
   Gamepad2,
   KeyRound,
   Lock,
   LogOut,
+  Megaphone,
   MessageSquare,
   Play,
   Plus,
   RefreshCw,
   Send,
+  Shield,
   Smile,
   Sparkles,
   Target,
@@ -53,7 +57,7 @@ import type { SafeSpaceTraitorView } from './games/SpaceTraitor3DView';
 import type { RaceCarSelection } from '../config/kartGarageConfig';
 import { QuizBattleBoard, type QuizStateView } from './games/QuizBattleBoard';
 import { ArcadeGameArenas, type ArcadeGameStateView } from './games/ArcadeGameArenas';
-import { BoardGameWaitingRoom } from './games/BoardGameWaitingRoom';
+import { BoardGameWaitingRoom, type RoomSettingsShape } from './games/BoardGameWaitingRoom';
 import { FullscreenLandscapeMatchShell } from './games/FullscreenLandscapeMatchShell';
 import { FullscreenPortraitBoardShell } from './games/FullscreenPortraitBoardShell';
 import {
@@ -88,6 +92,7 @@ interface GameRoomPlayerView {
   frameId: string;
   vipLevel: number;
   level?: number;
+  elo?: number;
   isReady: boolean;
   isHost: boolean;
   isBot?: boolean;
@@ -144,6 +149,9 @@ interface GameRoomView {
   timeLimitSec?: number;
   isPractice?: boolean;
   isPrivate: boolean;
+  isLocked?: boolean;
+  voiceEnabled?: boolean;
+  settings?: RoomSettingsShape;
   hasPassword: boolean;
   hostUid: string;
   status: 'WAITING' | 'PLAYING' | 'COMING_SOON' | 'FINISHED' | 'CANCELLED';
@@ -152,12 +160,19 @@ interface GameRoomView {
   lobbyMessages?: GameLobbyChatView[];
   lobbyEmotes?: GameLobbyEmoteView[];
   ludo: LudoStateView | null;
+  chess?: Record<string, any> | null;
+  carrom?: Record<string, any> | null;
   quiz: QuizStateView | null;
   arcade?: ArcadeGameStateView | null;
   kartRace?: KartRaceRoomStateView | null;
   spaceTraitor?: SafeSpaceTraitorView | null;
   winnerUid: string | null;
   winnerName: string | null;
+  isDraw?: boolean;
+  tiedWinnerUids?: string[];
+  isPaused?: boolean;
+  pausedAtMs?: number | null;
+  pausedByUid?: string | null;
   payoutCoins: number;
   payouts?: PaidPrizePayoutEntry[];
   xpAwardedByUid?: Record<string, number>;
@@ -165,6 +180,7 @@ interface GameRoomView {
   winnerStreakCount?: number;
   weeklyTop3?: WeeklyLeaderEntry[];
   cancelReason: string | null;
+  syncSeq?: number;
   createdAt: string;
 }
 
@@ -230,11 +246,21 @@ export function GamesCentre({
   const { rivoUser, wallet, refreshAccount } = useAuth();
   const toast = useToast();
 
-  const [hubTab, setHubTab] = useState<'PLAY_TOGETHER' | 'GAME_ROOMS'>('PLAY_TOGETHER');
+  const [hubTab, setHubTab] = useState<'PLAY_TOGETHER' | 'GAME_ROOMS' | 'TOURNAMENTS' | 'MY_STATS'>('PLAY_TOGETHER');
   const [rooms, setRooms] = useState<GameRoomView[]>([]);
   const [loadingRooms, setLoadingRooms] = useState(true);
+  const [announcements, setAnnouncements] = useState<{ id: string; title: string; body: string; gameId: string }[]>([]);
+  const [tournaments, setTournaments] = useState<any[]>([]);
+  const [myStatsData, setMyStatsData] = useState<{
+    statsByGame?: Record<string, { played: number; wins: number; losses: number; draws: number; elo: number }>;
+    fishingRecords?: Record<string, { caughtCount: number; maxWeightKg: number; name: string; rarity: string }>;
+  } | null>(null);
+  const [myHistory, setMyHistory] = useState<any[]>([]);
+  const [loadingExtras, setLoadingExtras] = useState(false);
   const [filterGameId, setFilterGameId] = useState<string>('ALL');
   const [activeRoom, setActiveRoom] = useState<GameRoomView | null>(null);
+  const activeRoomIdRef = useRef<string | null>(null);
+  activeRoomIdRef.current = activeRoom?.id ?? null;
   const [busy, setBusy] = useState(false);
 
   // Hide floating mini voice room bubble while inside an active game match
@@ -301,11 +327,17 @@ export function GamesCentre({
 
   // Shared live match voice engine (reuses voice rooms engine, channelId = activeRoom.id)
   const activeGameSpec = activeRoom ? getPlayTogetherGame(activeRoom.gameId) : null;
+  const isDeadSpaceTraitor = Boolean(
+    activeRoom?.gameId === 'space_traitor' &&
+      activeRoom?.spaceTraitor?.players?.[rivoUser?.uid || '']?.alive === false
+  );
   const matchVoice = useGameMatchVoice({
     matchId: activeRoom ? activeRoom.id : null,
     myUid: rivoUser?.uid || null,
     players: activeRoom?.players || [],
     supportsTeams: Boolean(activeGameSpec?.supportsTeams),
+    voiceEnabled: activeRoom?.voiceEnabled ?? true,
+    isDeadSpectator: isDeadSpaceTraitor,
   });
 
   const loadRooms = useCallback(async () => {
@@ -321,8 +353,14 @@ export function GamesCentre({
 
   const loadHubMeta = useCallback(async () => {
     try {
-      const meta = await apiRequest<GameHubMetaPayload>('/api/games/hub-meta');
+      const [meta, ann] = await Promise.all([
+        apiRequest<GameHubMetaPayload>('/api/games/hub-meta'),
+        apiRequest<{ announcements?: { id: string; title: string; body: string; gameId: string }[] }>(
+          '/api/games/announcements'
+        ).catch(() => ({ announcements: [] })),
+      ]);
       setHubMeta(meta);
+      setAnnouncements(Array.isArray(ann.announcements) ? ann.announcements : []);
       if (Array.isArray(meta.favoriteGameIds)) {
         setFavoriteGameIds(meta.favoriteGameIds);
       }
@@ -340,6 +378,83 @@ export function GamesCentre({
     }
   }, []);
 
+  const loadTournaments = useCallback(async () => {
+    setLoadingExtras(true);
+    try {
+      const res = await apiRequest<{ tournaments?: any[] }>('/api/games/tournaments');
+      setTournaments(Array.isArray(res.tournaments) ? res.tournaments : []);
+    } catch {
+      // keep existing
+    } finally {
+      setLoadingExtras(false);
+    }
+  }, []);
+
+  const loadMyStatsAndHistory = useCallback(async () => {
+    setLoadingExtras(true);
+    try {
+      const [stats, hist] = await Promise.all([
+        apiRequest<any>('/api/games/my-stats').catch(() => ({})),
+        apiRequest<{ matches?: any[] }>('/api/games/history').catch(() => ({ matches: [] })),
+      ]);
+      setMyStatsData(stats || {});
+      setMyHistory(Array.isArray(hist.matches) ? hist.matches : []);
+    } finally {
+      setLoadingExtras(false);
+    }
+  }, []);
+
+  const applyRoomSnapshot = useCallback(
+    (incoming: GameRoomView | null, forceReplace = false) => {
+      if (!incoming) return;
+      let becameFinished = false;
+      let wonTotal = 0;
+
+      setActiveRoom((prev) => {
+        if (!prev || prev.id !== incoming.id) {
+          return forceReplace || !prev ? incoming : prev;
+        }
+        const prevSeq = prev.syncSeq ?? 0;
+        const nextSeq = incoming.syncSeq ?? 0;
+        const isTerminal = incoming.status === 'FINISHED' || incoming.status === 'CANCELLED';
+        const isRestart = prev.status === 'FINISHED' && incoming.status === 'PLAYING';
+        if (!isTerminal && !isRestart && prevSeq > 0 && nextSeq > 0 && nextSeq < prevSeq) {
+          return prev;
+        }
+        if (prev.status !== 'FINISHED' && incoming.status === 'FINISHED') {
+          becameFinished = true;
+          if (incoming.winnerUid === rivoUser?.uid) {
+            wonTotal = (incoming.payoutCoins || 0) + (incoming.streakBonusCoins || 0);
+          }
+        }
+        return incoming;
+      });
+
+      if (becameFinished) {
+        if (wonTotal > 0) {
+          triggerCoinFly({ amount: wonTotal });
+        }
+        void Promise.all([refreshAccount(), loadHubMeta()]);
+      }
+    },
+    [loadHubMeta, refreshAccount, rivoUser?.uid]
+  );
+
+  const resyncActiveRoom = useCallback(async () => {
+    const roomId = activeRoomIdRef.current;
+    if (!roomId) return;
+    try {
+      const res = await apiRequest<{ room: GameRoomView }>(
+        `/api/game-rooms/${encodeURIComponent(roomId)}`
+      );
+      if (res.room) {
+        applyRoomSnapshot(res.room);
+      }
+    } catch {
+      // keep current state cleanly if transient offline
+    }
+  }, [applyRoomSnapshot]);
+
   useEffect(() => {
     void Promise.all([loadRooms(), loadHubMeta()]);
   }, [loadRooms, loadHubMeta]);
@@ -352,7 +467,7 @@ export function GamesCentre({
     void apiRequest<{ room: GameRoomView | null }>('/api/game-rooms/active/me')
       .then((res) => {
         if (res.room && (res.room.status === 'PLAYING' || res.room.status === 'WAITING')) {
-          setActiveRoom((prev) => prev || res.room);
+          applyRoomSnapshot(res.room);
           if (res.room.status === 'PLAYING') {
             toast.info('Reconnected to Match', `Resumed ${res.room.title}.`);
           }
@@ -361,7 +476,17 @@ export function GamesCentre({
       .catch(() => {
         // non-blocking
       });
-  }, [rivoUser?.uid, toast]);
+  }, [applyRoomSnapshot, rivoUser?.uid, toast]);
+
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible' && activeRoomIdRef.current) {
+        void resyncActiveRoom();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [resyncActiveRoom]);
 
   useEffect(() => {
     const normalized = normalizeInitialGameId(initialGame);
@@ -375,25 +500,13 @@ export function GamesCentre({
 
   useEffect(() => {
     const unsub = rivoSocket.subscribe((msg: any) => {
-      if (msg.type === 'game_room:updated' && msg.room) {
+      if (msg.type === 'auth:ok') {
+        if (activeRoomIdRef.current) {
+          void resyncActiveRoom();
+        }
+      } else if (msg.type === 'game_room:updated' && msg.room) {
         const updated = msg.room as GameRoomView;
-        setActiveRoom((prev) => {
-          if (
-            prev &&
-            prev.id === updated.id &&
-            prev.status !== 'FINISHED' &&
-            updated.status === 'FINISHED'
-          ) {
-            if (updated.winnerUid === rivoUser?.uid) {
-              const totalWon = (updated.payoutCoins || 0) + (updated.streakBonusCoins || 0);
-              if (totalWon > 0) {
-                triggerCoinFly({ amount: totalWon });
-              }
-            }
-            void loadHubMeta();
-          }
-          return prev && prev.id === updated.id ? updated : prev;
-        });
+        applyRoomSnapshot(updated);
         setRooms((prev) => {
           const exists = prev.some((r) => r.id === updated.id);
           if (updated.status === 'CANCELLED') {
@@ -406,7 +519,7 @@ export function GamesCentre({
       }
     });
     return unsub;
-  }, [loadRooms, loadHubMeta, rivoUser?.uid]);
+  }, [applyRoomSnapshot, loadRooms, resyncActiveRoom]);
 
   const openGamePage = (gameId: PlayTogetherGameId) => {
     setSelectedGameId(gameId);
@@ -505,47 +618,6 @@ export function GamesCentre({
       'Custom Room Created',
       (room) => `Room ${room.roomCode} is open (${room.timeLimitSec || opts.timeLimitSec}s timer).`
     );
-  };
-
-  const handleStartPractice = (gameId: PlayTogetherGameId) => {
-    const spec = getPlayTogetherGame(gameId);
-    launchViaLoadingScreen(
-      gameId,
-      async () => {
-        const res = await apiRequest<{ room: GameRoomView }>('/api/game-rooms', {
-          method: 'POST',
-          body: {
-            gameId,
-            mode: 'FREE',
-            entryFeeCoins: 0,
-            maxPlayers: spec?.minPlayers || 2,
-            timeLimitSec: spec?.defaultTimeLimitSec || 30,
-            isPrivate: true,
-            isPractice: true,
-          },
-        });
-        return res.room;
-      },
-      'Practice Mode Ready',
-      () => 'Practice match — 0 coins, XP & daily tasks count.'
-    );
-  };
-
-  const handleFillPracticeBots = async () => {
-    if (!activeRoom || busy) return;
-    setBusy(true);
-    try {
-      const res = await apiRequest<{ room: GameRoomView }>(
-        `/api/game-rooms/${activeRoom.id}/fill-bots`,
-        { method: 'POST' }
-      );
-      setActiveRoom(res.room);
-      toast.success('Practice Bots Added', 'Empty seats filled with Practice bots. Ready to start!');
-    } catch (err: any) {
-      toast.error('Cannot Add Bots', err.message || 'Bots are allowed in Free mode only.');
-    } finally {
-      setBusy(false);
-    }
   };
 
   const handleCreateRoom = async (e: React.FormEvent) => {
@@ -670,7 +742,7 @@ export function GamesCentre({
       const res = await apiRequest<{ room: GameRoomView }>(`/api/game-rooms/${activeRoom.id}/ready`, {
         method: 'POST',
       });
-      setActiveRoom(res.room);
+      applyRoomSnapshot(res.room);
     } catch (err: any) {
       toast.error('Ready Failed', err.message || 'Could not update ready state.');
     } finally {
@@ -733,7 +805,7 @@ export function GamesCentre({
       const res = await apiRequest<{ room: GameRoomView }>(`/api/game-rooms/${activeRoom.id}/start`, {
         method: 'POST',
       });
-      setActiveRoom(res.room);
+      applyRoomSnapshot(res.room);
     } catch (err: any) {
       if (
         (willBePortrait || willBeLandscape) &&
@@ -755,10 +827,156 @@ export function GamesCentre({
       const res = await apiRequest<{ room: GameRoomView }>(`/api/game-rooms/${activeRoom.id}/play-again`, {
         method: 'POST',
       });
-      setActiveRoom(res.room);
+      applyRoomSnapshot(res.room, true);
       void refreshAccount();
     } catch (err: any) {
       toast.error('Rematch Failed', err.message || 'Could not start rematch.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePauseMatch = async () => {
+    if (!activeRoom || busy) return;
+    setBusy(true);
+    try {
+      const res = await apiRequest<{ room: GameRoomView }>(`/api/game-rooms/${activeRoom.id}/pause`, {
+        method: 'POST',
+      });
+      applyRoomSnapshot(res.room);
+    } catch (err: any) {
+      toast.error('Pause Failed', err.message || 'Could not pause match.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleResumeMatch = async () => {
+    if (!activeRoom || busy) return;
+    setBusy(true);
+    try {
+      const res = await apiRequest<{ room: GameRoomView }>(`/api/game-rooms/${activeRoom.id}/resume`, {
+        method: 'POST',
+      });
+      applyRoomSnapshot(res.room);
+    } catch (err: any) {
+      toast.error('Resume Failed', err.message || 'Could not resume match.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRestartMatch = async () => {
+    if (!activeRoom || busy) return;
+    setBusy(true);
+    try {
+      const res = await apiRequest<{ room: GameRoomView }>(`/api/game-rooms/${activeRoom.id}/restart`, {
+        method: 'POST',
+      });
+      applyRoomSnapshot(res.room, true);
+      void refreshAccount();
+    } catch (err: any) {
+      toast.error('Restart Failed', err.message || 'Could not restart match.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleKickPlayer = async (targetUid: string) => {
+    if (!activeRoom || busy) return;
+    setBusy(true);
+    try {
+      const res = await apiRequest<{ room: GameRoomView }>(`/api/game-rooms/${activeRoom.id}/kick`, {
+        method: 'POST',
+        body: { targetUid },
+      });
+      applyRoomSnapshot(res.room, true);
+      toast.info('Player Removed', 'They were removed from the lobby and refunded if paid.');
+    } catch (err: any) {
+      toast.error('Remove Failed', err.message || 'Could not remove player.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleTransferHost = async (targetUid: string) => {
+    if (!activeRoom || busy) return;
+    setBusy(true);
+    try {
+      const res = await apiRequest<{ room: GameRoomView }>(`/api/game-rooms/${activeRoom.id}/transfer-host`, {
+        method: 'POST',
+        body: { targetUid },
+      });
+      applyRoomSnapshot(res.room, true);
+      toast.success('Host Transferred', 'Room ownership has been handed over.');
+    } catch (err: any) {
+      toast.error('Transfer Failed', err.message || 'Could not transfer host.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleLock = async () => {
+    if (!activeRoom || busy) return;
+    setBusy(true);
+    try {
+      const res = await apiRequest<{ room: GameRoomView }>(`/api/game-rooms/${activeRoom.id}/lock`, {
+        method: 'POST',
+        body: { locked: !activeRoom.isLocked },
+      });
+      applyRoomSnapshot(res.room, true);
+      toast.info(res.room.isLocked ? 'Room Locked' : 'Room Unlocked', res.room.isLocked ? 'New players cannot join.' : 'Room is open again.');
+    } catch (err: any) {
+      toast.error('Lock Failed', err.message || 'Could not update room lock.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleVoice = async () => {
+    if (!activeRoom || busy) return;
+    setBusy(true);
+    try {
+      const next = activeRoom.voiceEnabled === false;
+      const res = await apiRequest<{ room: GameRoomView }>(`/api/game-rooms/${activeRoom.id}/voice-toggle`, {
+        method: 'POST',
+        body: { enabled: next },
+      });
+      applyRoomSnapshot(res.room, true);
+      toast.info(next ? 'Voice Enabled' : 'Voice Muted', next ? 'Mic & speaker are enabled for this room.' : 'Voice chat disabled by host.');
+    } catch (err: any) {
+      toast.error('Voice Toggle Failed', err.message || 'Could not update voice setting.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUpdateRoomSettings = async (patch: { maxPlayers?: number; timeLimitSec?: number; settings?: RoomSettingsShape }) => {
+    if (!activeRoom || busy) return;
+    setBusy(true);
+    try {
+      const res = await apiRequest<{ room: GameRoomView }>(`/api/game-rooms/${activeRoom.id}/settings`, {
+        method: 'PATCH',
+        body: patch,
+      });
+      applyRoomSnapshot(res.room, true);
+      toast.success('Settings Updated', 'Match rules saved for this lobby.');
+    } catch (err: any) {
+      toast.error('Update Failed', err.message || 'Could not save room settings.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleJoinTournament = async (tournamentId: string) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await apiRequest(`/api/games/tournaments/${tournamentId}/join`, { method: 'POST' });
+      toast.success('Registered!', 'You have joined the tournament bracket.');
+      void Promise.all([loadTournaments(), refreshAccount()]);
+    } catch (err: any) {
+      toast.error('Join Failed', err.message || 'Could not register for tournament.');
     } finally {
       setBusy(false);
     }
@@ -819,15 +1037,7 @@ export function GamesCentre({
         `/api/game-rooms/${activeRoom.id}/action`,
         { method: 'POST', body: payload }
       );
-      const prevStatus = activeRoom.status;
-      setActiveRoom(res.room);
-      if (prevStatus !== 'FINISHED' && res.room.status === 'FINISHED') {
-        if (res.room.winnerUid === rivoUser?.uid) {
-          const totalWon = (res.room.payoutCoins || 0) + (res.room.streakBonusCoins || 0);
-          if (totalWon > 0) triggerCoinFly({ amount: totalWon });
-        }
-        void Promise.all([refreshAccount(), loadHubMeta()]);
-      }
+      applyRoomSnapshot(res.room);
     } catch (err: any) {
       toast.error('Move Rejected', err.message || 'Invalid move.');
     } finally {
@@ -843,7 +1053,7 @@ export function GamesCentre({
         method: 'POST',
         body: { text: clean },
       });
-      setActiveRoom(res.room);
+      applyRoomSnapshot(res.room);
       if (!textToSend) setLobbyChatText('');
     } catch (err: any) {
       toast.error('Chat Error', err.message || 'Could not send message.');
@@ -857,7 +1067,7 @@ export function GamesCentre({
         method: 'POST',
         body: { emoteId },
       });
-      setActiveRoom(res.room);
+      applyRoomSnapshot(res.room);
       setShowLobbyEmotes(false);
     } catch (err: any) {
       toast.error('Emote Error', err.message || 'Could not send emote.');
@@ -906,10 +1116,9 @@ export function GamesCentre({
     return rooms.filter((r) => r.gameId === filterGameId);
   }, [rooms, filterGameId]);
 
-  const getOnlineCount = (gameId: PlayTogetherGameId, idx: number): number => {
+  const getOnlineCount = (gameId: PlayTogetherGameId, _idx: number): number => {
     const live = hubMeta?.gameOnlineCounts?.[gameId];
-    if (typeof live === 'number') return live;
-    return [42, 38, 29, 24, 19, 16, 22, 31][idx % 8];
+    return typeof live === 'number' && live > 0 ? live : 0;
   };
 
   // =========================================================================
@@ -928,7 +1137,7 @@ export function GamesCentre({
           onReady={() => {
             const readyRoom = stagedRoomRef.current;
             if (readyRoom) {
-              setActiveRoom(readyRoom);
+              applyRoomSnapshot(readyRoom, true);
               toast.success(pendingLaunch.toastTitle, pendingLaunch.toastBody(readyRoom));
               void Promise.all([loadRooms(), refreshAccount()]);
             }
@@ -998,6 +1207,11 @@ export function GamesCentre({
             voice={matchVoice}
             voicePlayers={activeRoom.players}
             matchEnded={activeRoom.status === 'FINISHED'}
+            isPaused={Boolean(activeRoom.isPaused)}
+            isHost={isHost}
+            onPauseMatch={() => void handlePauseMatch()}
+            onResumeMatch={() => void handleResumeMatch()}
+            onRestartMatch={() => void handleRestartMatch()}
             onSendChat={(text) => void handleSendLobbyChat(text)}
             onLeaveMatch={() => void handleLeaveRoom()}
           >
@@ -1009,7 +1223,10 @@ export function GamesCentre({
                 players={activeRoom.players}
                 myUid={rivoUser.uid}
                 ludo={activeRoom.ludo || null}
+                chess={(activeRoom.chess as any) || null}
+                carrom={(activeRoom.carrom as any) || null}
                 arcade={activeRoom.arcade || null}
+                roomSettings={activeRoom.settings}
                 speakingUids={matchVoice.speakingUids}
                 busy={busy}
                 isFinished={activeRoom.status === 'FINISHED'}
@@ -1053,6 +1270,11 @@ export function GamesCentre({
             players={activeRoom.players}
             myUid={rivoUser.uid}
             showQualityControl
+            isPaused={Boolean(activeRoom.isPaused)}
+            isHost={isHost}
+            onPauseMatch={() => void handlePauseMatch()}
+            onResumeMatch={() => void handleResumeMatch()}
+            onRestartMatch={() => void handleRestartMatch()}
             onLeaveConfirm={() => void handleLeaveRoom()}
             onSendChat={(text) => void handleSendLobbyChat(text)}
             onSendEmote={(emoteId) => void handleSendLobbyEmote(emoteId)}
@@ -1107,6 +1329,9 @@ export function GamesCentre({
                   payouts={activeRoom.payouts}
                   xpAwarded={myXpAwarded}
                   busy={busy}
+                  onAction={(action, payload) =>
+                    handleGameAction({ type: action, ...(payload || {}) })
+                  }
                   onPlayAgain={() => void handlePlayAgain()}
                   onExit={() => {
                     setActiveRoom(null);
@@ -1237,7 +1462,9 @@ export function GamesCentre({
               prizePoolCoins={activeRoom.prizePoolCoins}
               minPlayers={activeRoom.minPlayers}
               maxPlayers={activeRoom.maxPlayers}
-              isPractice={activeRoom.isPractice}
+              isLocked={Boolean(activeRoom.isLocked)}
+              voiceEnabled={activeRoom.voiceEnabled ?? true}
+              settings={activeRoom.settings}
               hasPassword={activeRoom.hasPassword}
               players={activeRoom.players}
               myUid={rivoUser.uid}
@@ -1252,11 +1479,13 @@ export function GamesCentre({
               onInvite={() => void handleOpenInviteFriends()}
               onToggleReady={() => void handleToggleReady()}
               onStartMatch={() => void handleStartGame()}
-              onFillPracticeBots={
-                activeRoom.mode === 'FREE' ? () => void handleFillPracticeBots() : undefined
-              }
               onCancelRoom={() => void handleCancelRoom()}
               onLeaveRoom={() => void handleLeaveRoom()}
+              onKickPlayer={(uid) => void handleKickPlayer(uid)}
+              onTransferHost={(uid) => void handleTransferHost(uid)}
+              onToggleLock={() => void handleToggleLock()}
+              onToggleVoice={() => void handleToggleVoice()}
+              onUpdateSettings={(patch) => void handleUpdateRoomSettings({ settings: patch })}
               onSendChat={(text) => void handleSendLobbyChat(text)}
               onSendEmote={(emoteId) => void handleSendLobbyEmote(emoteId)}
               onOpenUserProfile={onOpenUserProfile}
@@ -1534,14 +1763,15 @@ export function GamesCentre({
                   myCharacter={myCharacter}
                   savingCharacter={savingCharacter}
                   mode={activeRoom.mode}
+                  isLocked={Boolean(activeRoom.isLocked)}
+                  voiceEnabled={activeRoom.voiceEnabled ?? true}
                   voice={matchVoice}
                   onCopyCode={handleCopyInviteLink}
                   onStartMatch={() => void handleStartGame()}
-                  onFillPracticeBots={
-                    activeRoom.mode === 'FREE' ? () => void handleFillPracticeBots() : undefined
-                  }
                   onToggleReady={() => void handleToggleReady()}
                   onInvite={() => void handleOpenInviteFriends()}
+                  onToggleLock={() => void handleToggleLock()}
+                  onToggleVoice={() => void handleToggleVoice()}
                   onSendEmote={(emoteId) => void handleSendLobbyEmote(emoteId)}
                   onSaveCharacter={handleSaveCharacter}
                 />
@@ -1562,7 +1792,7 @@ export function GamesCentre({
                   </h3>
                   <span className="text-[11px] text-[#91A1B5]">
                     {activeRoom.isPractice
-                      ? 'Practice · No rewards'
+                      ? 'Friendly · Real Players Only'
                       : `Min ${Math.max(2, activeRoom.minPlayers || 2)} to start`}
                   </span>
                 </div>
@@ -1571,9 +1801,7 @@ export function GamesCentre({
                   {activeRoom.players.map((p) => (
                     <div
                       key={p.uid}
-                      onClick={() => {
-                        if (!p.isBot) onOpenUserProfile?.(p.uid);
-                      }}
+                      onClick={() => onOpenUserProfile?.(p.uid)}
                       className="rounded-xl bg-[#0B1220] border border-[#24364A] hover:border-[#38B6FF]/50 p-3 flex items-center justify-between gap-2.5 cursor-pointer transition"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
@@ -1584,20 +1812,49 @@ export function GamesCentre({
                             {p.isHost && <Crown className="w-3.5 h-3.5 text-[#F5C451] shrink-0" />}
                           </p>
                           <p className="text-[10px] text-[#91A1B5] font-mono-num">
-                            {p.isBot ? 'AI Practice Bot' : p.rivoId}
+                            {p.rivoId}
+                            {typeof p.elo === 'number' ? ` · ELO ${p.elo}` : ''}
                             {p.paidCoins > 0 ? ` · Paid ${p.paidCoins.toLocaleString()}` : ''}
                           </p>
                         </div>
                       </div>
-                      <span
-                        className={`px-2 py-1 rounded-lg text-[10px] font-extrabold uppercase tracking-wider shrink-0 ${
-                          p.isReady
-                            ? 'bg-emerald-500/20 border border-emerald-400/50 text-emerald-300'
-                            : 'bg-slate-700/50 border border-slate-600 text-slate-300'
-                        }`}
-                      >
-                        {p.isHost ? 'Host' : p.isBot ? 'Bot Ready' : p.isReady ? 'Ready' : 'Waiting'}
-                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span
+                          className={`px-2 py-1 rounded-lg text-[10px] font-extrabold uppercase tracking-wider ${
+                            p.isReady
+                              ? 'bg-emerald-500/20 border border-emerald-400/50 text-emerald-300'
+                              : 'bg-slate-700/50 border border-slate-600 text-slate-300'
+                          }`}
+                        >
+                          {p.isHost ? 'Host' : p.isReady ? 'Ready' : 'Waiting'}
+                        </span>
+                        {isHost && !p.isHost && p.uid !== rivoUser.uid && (
+                          <>
+                            <button
+                              type="button"
+                              title="Transfer host"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleTransferHost(p.uid);
+                              }}
+                              className="p-1.5 rounded-lg bg-amber-500/15 border border-amber-400/40 text-amber-300 hover:bg-amber-500/25 cursor-pointer"
+                            >
+                              <Crown className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              title="Kick player"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleKickPlayer(p.uid);
+                              }}
+                              className="p-1.5 rounded-lg bg-rose-500/15 border border-rose-400/40 text-rose-300 hover:bg-rose-500/25 cursor-pointer"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </>
+                        )}
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -1792,9 +2049,9 @@ export function GamesCentre({
                 ) : (
                   <div className="space-y-1.5 text-xs text-[#C7D0DA] leading-relaxed">
                     <p>
-                      Practice mode — zero entry fee and zero coin prizes.{' '}
-                      <strong className="text-emerald-300">XP and daily tasks still count</strong>, and
-                      Practice bots can fill open seats.
+                      Free friendly match — zero entry fee.{' '}
+                      <strong className="text-emerald-300">XP and daily tasks still count</strong>.
+                      Invite friends or wait for real players to join.
                     </p>
                   </div>
                 )}
@@ -2011,7 +2268,6 @@ export function GamesCentre({
             onQuickMatch={handleQuickMatch}
             onJoinWithCode={(code, pwd) => void handleJoinRoom(code, pwd, detailSpec.id)}
             onCreateCustomRoom={handleCreateCustomRoomFromDetail}
-            onStartPractice={handleStartPractice}
             onOpenUserProfile={onOpenUserProfile}
             onOpenGarage={
               detailSpec.id === 'kart_smash' ? () => setKartGarageOpen(true) : undefined
@@ -2142,18 +2398,29 @@ export function GamesCentre({
         </section>
       )}
 
+      {/* Game Announcements Banner */}
+      {announcements.length > 0 && (
+        <div className="rounded-2xl bg-gradient-to-r from-[#0C2138] to-[#1A1332] border border-[#38B6FF]/40 px-4 py-2.5 flex items-start gap-2.5">
+          <Megaphone className="w-4 h-4 text-[#F5C542] shrink-0 mt-0.5" />
+          <div className="min-w-0">
+            <p className="text-xs font-extrabold text-white truncate">{announcements[0].title}</p>
+            <p className="text-[11px] text-[#CBD5E1] line-clamp-2">{announcements[0].body}</p>
+          </div>
+        </div>
+      )}
+
       {/* Hub Tabs */}
-      <div className="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-[#0D1524] border border-[#24364A]">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 rounded-2xl bg-[#0D1524] border border-[#24364A]">
         <button
           type="button"
           onClick={() => setHubTab('PLAY_TOGETHER')}
-          className={`min-h-[44px] rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer ${
+          className={`min-h-[42px] rounded-xl text-xs font-bold transition cursor-pointer ${
             hubTab === 'PLAY_TOGETHER'
               ? 'bg-[#087FFF] text-white shadow'
               : 'text-[#91A1B5] hover:text-white'
           }`}
         >
-          Play together (8)
+          Games (8)
         </button>
         <button
           type="button"
@@ -2161,18 +2428,48 @@ export function GamesCentre({
             setHubTab('GAME_ROOMS');
             void loadRooms();
           }}
-          className={`min-h-[44px] rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer inline-flex items-center justify-center gap-1.5 ${
+          className={`min-h-[42px] rounded-xl text-xs font-bold transition cursor-pointer inline-flex items-center justify-center gap-1.5 ${
             hubTab === 'GAME_ROOMS'
               ? 'bg-[#087FFF] text-white shadow'
               : 'text-[#91A1B5] hover:text-white'
           }`}
         >
-          <span>Game rooms</span>
+          <span>Rooms</span>
           {rooms.length > 0 && (
             <span className="px-1.5 py-0.5 rounded-md bg-white/15 text-[10px] font-mono-num">
               {rooms.length}
             </span>
           )}
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setHubTab('TOURNAMENTS');
+            void loadTournaments();
+          }}
+          className={`min-h-[42px] rounded-xl text-xs font-bold transition cursor-pointer inline-flex items-center justify-center gap-1.5 ${
+            hubTab === 'TOURNAMENTS'
+              ? 'bg-[#087FFF] text-white shadow'
+              : 'text-[#91A1B5] hover:text-white'
+          }`}
+        >
+          <Trophy className="w-3.5 h-3.5" />
+          <span>Events</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setHubTab('MY_STATS');
+            void loadMyStatsAndHistory();
+          }}
+          className={`min-h-[42px] rounded-xl text-xs font-bold transition cursor-pointer inline-flex items-center justify-center gap-1.5 ${
+            hubTab === 'MY_STATS'
+              ? 'bg-[#087FFF] text-white shadow'
+              : 'text-[#91A1B5] hover:text-white'
+          }`}
+        >
+          <BarChart3 className="w-3.5 h-3.5" />
+          <span>My Stats</span>
         </button>
       </div>
 
@@ -2424,6 +2721,148 @@ export function GamesCentre({
               })}
             </div>
           )}
+        </div>
+      )}
+
+      {hubTab === 'TOURNAMENTS' && (
+        <div className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-extrabold text-white flex items-center gap-2">
+              <Trophy className="w-4 h-4 text-[#F5C542]" />
+              <span>Live &amp; Upcoming Tournaments</span>
+            </h3>
+            <button
+              type="button"
+              onClick={() => void loadTournaments()}
+              className="px-3 py-1.5 rounded-lg bg-[#111A28] border border-[#24364A] text-[11px] font-bold text-[#CBD5E1] cursor-pointer"
+            >
+              Refresh
+            </button>
+          </div>
+          {loadingExtras ? (
+            <div className="p-6 text-center text-xs text-[#91A1B5]">Loading tournaments...</div>
+          ) : tournaments.length === 0 ? (
+            <div className="rounded-2xl bg-[#111A28] border border-[#24364A] p-6 text-center space-y-1">
+              <Trophy className="w-7 h-7 text-[#64748B] mx-auto" />
+              <p className="text-sm font-bold text-white">No Active Tournaments</p>
+              <p className="text-xs text-[#91A1B5]">Check back soon for official community brackets.</p>
+            </div>
+          ) : (
+            <div className="grid sm:grid-cols-2 gap-3">
+              {tournaments.map((t) => {
+                const spec = getPlayTogetherGame(t.gameId);
+                const joined = Array.isArray(t.participants) && t.participants.some((p: any) => p.uid === rivoUser?.uid);
+                const full = (t.participants?.length || 0) >= (t.maxParticipants || 16);
+                return (
+                  <div key={t.id} className="rounded-2xl bg-[#111A28] border border-[#24364A] p-4 space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-sm font-extrabold text-white truncate">{t.title}</p>
+                        <p className="text-[11px] text-[#91A1B5]">
+                          {spec?.name || t.gameId} · {t.participants?.length || 0}/{t.maxParticipants} players
+                        </p>
+                      </div>
+                      <span className="px-2 py-0.5 rounded-md bg-sky-500/15 border border-sky-400/40 text-[10px] font-black text-sky-200 shrink-0">
+                        {t.status}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-[#CBD5E1]">
+                        {t.mode === 'PAID' ? `Entry ${t.entryFeeCoins} Coins` : 'Free Entry'}
+                      </span>
+                      <span className="font-mono-num font-bold text-[#F5C542]">
+                        Prize Pool {(t.prizePoolCoins || 0).toLocaleString()} Coins
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busy || joined || full || (t.status !== 'UPCOMING' && t.status !== 'LIVE')}
+                      onClick={() => void handleJoinTournament(t.id)}
+                      className="w-full min-h-[40px] rounded-xl bg-[#087FFF] hover:bg-[#38B6FF] disabled:opacity-45 text-white text-xs font-extrabold cursor-pointer"
+                    >
+                      {joined ? 'Registered' : full ? 'Bracket Full' : 'Join Tournament'}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {hubTab === 'MY_STATS' && (
+        <div className="space-y-4">
+          <div className="rounded-2xl bg-[#111A28] border border-[#24364A] p-4 space-y-3">
+            <h3 className="text-sm font-extrabold text-white flex items-center gap-2">
+              <Shield className="w-4 h-4 text-[#38B6FF]" />
+              <span>Your Career Ratings (Real Matches)</span>
+            </h3>
+            {loadingExtras ? (
+              <p className="text-xs text-[#91A1B5]">Loading stats...</p>
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                {PLAY_TOGETHER_GAMES.map((g) => {
+                  const st = myStatsData?.statsByGame?.[g.id] || { played: 0, wins: 0, losses: 0, draws: 0, elo: 1000 };
+                  return (
+                    <div key={g.id} className="rounded-xl bg-[#0B1220] border border-[#24364A] p-3 space-y-1">
+                      <p className="text-[11px] font-bold text-white truncate">{g.name}</p>
+                      <p className="text-base font-mono-num font-black text-[#F5C542]">ELO {st.elo}</p>
+                      <p className="text-[10px] text-[#91A1B5] font-mono-num">
+                        {st.wins}W · {st.losses}L · {st.draws}D
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {myStatsData?.fishingRecords && Object.keys(myStatsData.fishingRecords).length > 0 && (
+            <div className="rounded-2xl bg-[#111A28] border border-[#24364A] p-4 space-y-2.5">
+              <h3 className="text-sm font-extrabold text-white flex items-center gap-2">
+                <Fish className="w-4 h-4 text-cyan-300" />
+                <span>Lucky Fishing Encyclopedia</span>
+              </h3>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {Object.entries(myStatsData.fishingRecords).map(([id, rec]) => (
+                  <div key={id} className="rounded-xl bg-[#0B1220] border border-[#24364A] p-2.5">
+                    <p className="text-xs font-bold text-white truncate">{rec.name}</p>
+                    <p className="text-[10px] text-cyan-300 uppercase font-bold">{rec.rarity}</p>
+                    <p className="text-[10px] text-[#91A1B5] font-mono-num">
+                      Caught {rec.caughtCount} · Best {rec.maxWeightKg} kg
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="rounded-2xl bg-[#111A28] border border-[#24364A] p-4 space-y-2.5">
+            <h3 className="text-sm font-extrabold text-white">Recent Match History</h3>
+            {myHistory.length === 0 ? (
+              <p className="text-xs text-[#91A1B5]">No completed matches yet.</p>
+            ) : (
+              <div className="space-y-2 max-h-72 overflow-y-auto">
+                {myHistory.map((m) => {
+                  const spec = getPlayTogetherGame(m.gameType);
+                  const won = m.winnerUid === rivoUser?.uid;
+                  return (
+                    <div key={m.id} className="rounded-xl bg-[#0B1220] border border-[#24364A] px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                      <div className="min-w-0">
+                        <p className="font-bold text-white truncate">{spec?.name || m.gameType}</p>
+                        <p className="text-[10px] text-[#91A1B5]">
+                          {new Date(m.createdAt).toLocaleString()} · {m.mode || 'FREE'}
+                        </p>
+                      </div>
+                      <span className={`px-2 py-0.5 rounded-md text-[10px] font-black shrink-0 ${won ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-700/60 text-slate-300'}`}>
+                        {won ? 'WIN' : 'PLAYED'}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
       )}
 

@@ -25,6 +25,7 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     overflow-x: hidden;
+    overscroll-behavior-x: none;
   }
 
   h1,
@@ -37,11 +38,14 @@
 
   button,
   a,
+  [role="button"],
   input,
   select,
   textarea {
     transition-duration: 180ms;
     transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
   }
 }
 
@@ -69,6 +73,10 @@
 
 .rivo-electric-gradient {
   background: linear-gradient(135deg, #087FFF 0%, #38B6FF 100%);
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top);
 }
 
 .pb-safe {
@@ -194,44 +202,6 @@
   }
 }
 
-@keyframes rivoHeartbeatBeat {
-  0%,
-  100% {
-    transform: scale(1);
-    opacity: 0.92;
-  }
-  14% {
-    transform: scale(1.2);
-    opacity: 1;
-  }
-  28% {
-    transform: scale(1);
-    opacity: 0.9;
-  }
-  42% {
-    transform: scale(1.14);
-    opacity: 1;
-  }
-  70% {
-    transform: scale(1);
-    opacity: 0.88;
-  }
-}
-
-@keyframes rivoHeartbeatWave {
-  0% {
-    stroke-dashoffset: 120;
-    opacity: 0.72;
-  }
-  50% {
-    opacity: 1;
-  }
-  100% {
-    stroke-dashoffset: 0;
-    opacity: 0.72;
-  }
-}
-
 .rivo-sparkle-particle {
   animation-name: rivoSparkleDrift;
   animation-timing-function: ease-in-out;
@@ -276,16 +246,6 @@
   transform-origin: center bottom;
   animation: rivoEqBounce 0.68s ease-in-out infinite;
   will-change: transform;
-}
-
-.rivo-heartbeat-icon {
-  animation: rivoHeartbeatBeat 1.3s ease-in-out infinite;
-  will-change: transform, opacity;
-}
-
-.rivo-heartbeat-ecg {
-  stroke-dasharray: 64 56;
-  animation: rivoHeartbeatWave 2s linear infinite;
 }
 
 @keyframes rivoTabBounce {
@@ -1230,53 +1190,76 @@
   will-change: transform, opacity;
 }
 
-/* CP / Tag Seat Relationship Link Animations (GPU compositor-safe) */
-@keyframes rivoSeatLinkPulse {
-  0%, 100% { opacity: 0.76; }
-  50% { opacity: 1; }
+/* 10-Level Progressive BFF Tag Visual Effect Animations (GPU compositor-only) */
+@keyframes rivoBffSparkleTwinkle {
+  0%, 100% { opacity: 0.35; transform: scale(0.78); }
+  50% { opacity: 1; transform: scale(1.18); }
 }
 
-@keyframes rivoSeatEmblemPulse {
-  0%, 100% { transform: translateY(0px) scale(1); }
-  50% { transform: translateY(-2.5px) scale(1.055); }
+@keyframes rivoBffMoteFloat {
+  0%, 100% { opacity: 0.55; transform: translate3d(0, 1px, 0); }
+  50% { opacity: 0.98; transform: translate3d(0, -3px, 0); }
 }
 
-@keyframes rivoEcgPulseTravel {
-  0% { stroke-dashoffset: 180; opacity: 0.25; }
-  15% { opacity: 1; }
-  85% { opacity: 1; }
-  100% { stroke-dashoffset: -40; opacity: 0.25; }
+@keyframes rivoBffWingLeft {
+  0%, 100% { transform: rotate(0deg); }
+  50% { transform: rotate(-4.5deg); }
 }
 
-@keyframes rivoSeatSparkle {
-  0%, 100% { opacity: 0.2; transform: scale(0.7); }
-  50% { opacity: 1; transform: scale(1.28); }
+@keyframes rivoBffWingRight {
+  0%, 100% { transform: rotate(0deg); }
+  50% { transform: rotate(4.5deg); }
 }
 
-.rivo-seat-link-pulse {
-  animation: rivoSeatLinkPulse 2.1s ease-in-out infinite;
+@keyframes rivoBffOrbitSpin {
+  from { transform: translate(-50%, -50%) rotate(0deg); }
+  to { transform: translate(-50%, -50%) rotate(360deg); }
 }
 
-.rivo-seat-emblem-pulse {
-  animation: rivoSeatEmblemPulse 2.6s ease-in-out infinite;
+.rivo-bff-sparkle {
+  animation: rivoBffSparkleTwinkle 2.1s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.rivo-bff-sparkle-delayed {
+  animation: rivoBffSparkleTwinkle 2.1s ease-in-out 1.05s infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.rivo-bff-mote-float {
+  animation: rivoBffMoteFloat 2.8s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.rivo-bff-mote-float-delayed {
+  animation: rivoBffMoteFloat 2.8s ease-in-out 1.4s infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.rivo-bff-wing-left {
+  animation: rivoBffWingLeft 2.9s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: right center;
+}
+
+.rivo-bff-wing-right {
+  animation: rivoBffWingRight 2.9s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: left center;
+}
+
+.rivo-bff-orbit-spin {
+  animation: rivoBffOrbitSpin 18s linear infinite;
   will-change: transform;
 }
 
-.rivo-ecg-pulse-travel {
-  stroke-dasharray: 28 192;
-  animation: rivoEcgPulseTravel 1.9s linear infinite;
-}
-
-.rivo-seat-sparkle {
-  animation: rivoSeatSparkle 1.8s ease-in-out infinite;
-  transform-box: fill-box;
-  transform-origin: center;
-}
-
-.rivo-seat-sparkle-delayed {
-  animation: rivoSeatSparkle 1.8s ease-in-out 0.9s infinite;
-  transform-box: fill-box;
-  transform-origin: center;
+.rivo-bff-orbit-spin-slow {
+  animation: rivoBffOrbitSpin 26s linear infinite reverse;
+  will-change: transform;
 }
 
 @media (prefers-reduced-motion: reduce) {

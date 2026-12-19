@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Crown,
@@ -13,9 +13,307 @@ import {
   Wrench,
   Zap,
 } from 'lucide-react';
-import type { PlayTogetherGameId } from '../../config/gamesConfig';
+import {
+  FISHING_LOCATION_CATALOG,
+  FISHING_RARITY_ODDS_DISPLAY,
+  FISHING_ROD_CATALOG,
+  type PlayTogetherGameId,
+} from '../../config/gamesConfig';
 import { playGameCue } from '../../lib/sound';
 import { RivoAvatar } from '../RivoBrand';
+
+export interface FishingTargetFish {
+  id: string;
+  x: number;
+  y: number;
+  /** Exact vertically bobbed position rendered on screen (used for accurate hit testing). */
+  renderY?: number;
+  vx: number;
+  hitRadius: number;
+  depth: 'REEF' | 'DEEP_GOLD';
+  color: string;
+  accent: string;
+  name: string;
+}
+
+export function resolveLuckyFishingCanvasTap(
+  tapX: number,
+  tapY: number,
+  fishes: readonly FishingTargetFish[]
+): FishingTargetFish | null {
+  if (!Number.isFinite(tapX) || !Number.isFinite(tapY)) return null;
+  let closest: FishingTargetFish | null = null;
+  let bestDist = Infinity;
+  for (const fish of fishes) {
+    const visualY = Number.isFinite(fish.renderY) ? (fish.renderY as number) : fish.y;
+    const d = Math.hypot(tapX - fish.x, tapY - visualY);
+    if (d <= fish.hitRadius && d < bestDist) {
+      bestDist = d;
+      closest = fish;
+    }
+  }
+  return closest;
+}
+
+const POND_W = 360;
+const POND_H = 160;
+const ROD_TIP_X = 48;
+const ROD_TIP_Y = 18;
+
+function createInitialPondFishes(): FishingTargetFish[] {
+  return [
+    { id: 'f1', x: 110, y: 62, vx: 0.75, hitRadius: 24, depth: 'REEF', color: '#FB923C', accent: '#FFF7ED', name: 'Clownfish' },
+    { id: 'f2', x: 240, y: 74, vx: -0.9, hitRadius: 24, depth: 'REEF', color: '#38BDF8', accent: '#E0F2FE', name: 'Sapphire Tang' },
+    { id: 'f3', x: 170, y: 92, vx: 0.65, hitRadius: 23, depth: 'REEF', color: '#F472B6', accent: '#FCE7F3', name: 'Pearl Puffer' },
+    { id: 'f4', x: 145, y: 126, vx: 1.05, hitRadius: 26, depth: 'DEEP_GOLD', color: '#FACC15', accent: '#FEF08A', name: 'Golden Koi' },
+    { id: 'f5', x: 280, y: 138, vx: -1.15, hitRadius: 26, depth: 'DEEP_GOLD', color: '#2DD4BF', accent: '#CCFBF1', name: 'Crystal Marlin' },
+  ];
+}
+
+function LuckyFishingPondCanvas({
+  disabled,
+  lastCatch,
+  onFishHit,
+}: {
+  disabled: boolean;
+  lastCatch: string;
+  onFishHit: (fish: FishingTargetFish, tapX: number, tapY: number) => Promise<void> | void;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const fishesRef = useRef<FishingTargetFish[]>(createInitialPondFishes());
+  const bobberRef = useRef<{ x: number; y: number; activeUntil: number }>({
+    x: 180,
+    y: 72,
+    activeUntil: 0,
+  });
+  const rippleRef = useRef<{ x: number; y: number; start: number; hit: boolean } | null>(null);
+  const castLockRef = useRef(false);
+  const [missHint, setMissHint] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!disabled) {
+      castLockRef.current = false;
+    }
+  }, [disabled]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const tw = Math.round(POND_W * dpr);
+    const th = Math.round(POND_H * dpr);
+    if (canvas.width !== tw || canvas.height !== th) {
+      canvas.width = tw;
+      canvas.height = th;
+    }
+
+    let rafId = 0;
+    let lastNow = performance.now();
+    const render = (now: number) => {
+      const dtMs = Math.min(50, Math.max(0, now - lastNow));
+      lastNow = now;
+      const dtScale = dtMs > 0 ? Math.min(2.5, Math.max(0.25, dtMs / (1000 / 60))) : 1;
+
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      // Sky & shallow -> deep water gradient
+      const waterGrad = ctx.createLinearGradient(0, 0, 0, POND_H);
+      waterGrad.addColorStop(0, '#0C233F');
+      waterGrad.addColorStop(0.24, '#0D3B66');
+      waterGrad.addColorStop(0.58, '#084C61');
+      waterGrad.addColorStop(1, '#041C32');
+      ctx.fillStyle = waterGrad;
+      ctx.fillRect(0, 0, POND_W, POND_H);
+
+      // Surface wave line
+      ctx.strokeStyle = 'rgba(125, 211, 252, 0.45)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      for (let x = 0; x <= POND_W; x += 12) {
+        const wy = 38 + Math.sin(now * 0.004 + x * 0.05) * 1.8;
+        if (x === 0) ctx.moveTo(x, wy);
+        else ctx.lineTo(x, wy);
+      }
+      ctx.stroke();
+
+      // Depth divider line
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.28)';
+      ctx.beginPath();
+      ctx.moveTo(8, 105);
+      ctx.lineTo(POND_W - 8, 105);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.fillStyle = 'rgba(186, 230, 253, 0.55)';
+      ctx.font = 'bold 9px system-ui, sans-serif';
+      ctx.fillText('SHALLOW REEF', 10, 52);
+      ctx.fillStyle = 'rgba(253, 224, 71, 0.65)';
+      ctx.fillText('DEEP GOLD', 10, 118);
+
+      // Wooden Pier + Fishing Rod aligned cleanly to ROD_TIP
+      ctx.fillStyle = '#5C3317';
+      ctx.fillRect(0, 28, 42, 12);
+      ctx.strokeStyle = '#EAB308';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(20, 32);
+      ctx.lineTo(ROD_TIP_X, ROD_TIP_Y);
+      ctx.stroke();
+
+      // Update & draw animated fishes (frame-rate independent + tracks exact visual renderY)
+      for (const f of fishesRef.current) {
+        f.x += f.vx * dtScale;
+        if (f.x < 34) {
+          f.x = 34;
+          f.vx = Math.abs(f.vx);
+        } else if (f.x > POND_W - 26) {
+          f.x = POND_W - 26;
+          f.vx = -Math.abs(f.vx);
+        }
+
+        const dir = f.vx >= 0 ? 1 : -1;
+        const bobY = f.y + Math.sin(now * 0.004 + f.x * 0.03) * 2;
+        f.renderY = bobY;
+
+        // Subtle hitbox guide ring when turn active
+        if (!disabled) {
+          ctx.beginPath();
+          ctx.arc(f.x, bobY, f.hitRadius - 2, 0, Math.PI * 2);
+          ctx.strokeStyle =
+            f.depth === 'DEEP_GOLD' ? 'rgba(250, 204, 21, 0.22)' : 'rgba(56, 189, 248, 0.22)';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+
+        ctx.save();
+        ctx.translate(f.x, bobY);
+        ctx.scale(dir, 1);
+
+        // Tail fin
+        ctx.fillStyle = f.accent;
+        ctx.beginPath();
+        ctx.moveTo(-11, 0);
+        ctx.lineTo(-19, -6);
+        ctx.lineTo(-19, 6);
+        ctx.closePath();
+        ctx.fill();
+
+        // Fish body
+        ctx.fillStyle = f.color;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 13, 7, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Eye
+        ctx.fillStyle = '#0F172A';
+        ctx.beginPath();
+        ctx.arc(7, -2, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Fishing line & bobber
+      const bob = bobberRef.current;
+      const isCastActive = now < bob.activeUntil;
+      const bx = isCastActive ? bob.x : 180;
+      const by = isCastActive ? bob.y : 39 + Math.sin(now * 0.005) * 1.5;
+
+      ctx.strokeStyle = 'rgba(241, 245, 249, 0.72)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(ROD_TIP_X, ROD_TIP_Y);
+      ctx.lineTo(bx, by);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(bx, by, 5.2, 0, Math.PI * 2);
+      ctx.fillStyle = '#EF4444';
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(bx, by + 2, 5.2, 0, Math.PI);
+      ctx.fillStyle = '#F8FAFC';
+      ctx.fill();
+
+      // Ripple feedback (hit vs miss on empty water)
+      if (rippleRef.current) {
+        const age = now - rippleRef.current.start;
+        if (age < 550) {
+          const prog = age / 550;
+          ctx.beginPath();
+          ctx.arc(rippleRef.current.x, rippleRef.current.y, 6 + prog * 22, 0, Math.PI * 2);
+          ctx.strokeStyle = rippleRef.current.hit
+            ? `rgba(250, 204, 21, ${1 - prog})`
+            : `rgba(148, 163, 184, ${0.8 * (1 - prog)})`;
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        } else {
+          rippleRef.current = null;
+        }
+      }
+
+      rafId = window.requestAnimationFrame(render);
+    };
+
+    rafId = window.requestAnimationFrame(render);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [disabled, lastCatch]);
+
+  const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    e.stopPropagation();
+    if (disabled || castLockRef.current) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const tapX = ((e.clientX - rect.left) / rect.width) * POND_W;
+    const tapY = ((e.clientY - rect.top) / rect.height) * POND_H;
+
+    const hitFish = resolveLuckyFishingCanvasTap(tapX, tapY, fishesRef.current);
+    if (!hitFish) {
+      // Tapping empty water NEVER triggers a cast or catch
+      rippleRef.current = { x: tapX, y: tapY, start: performance.now(), hit: false };
+      setMissHint('Tap directly on a fish or use a Cast button!');
+      window.setTimeout(() => setMissHint(null), 1500);
+      return;
+    }
+
+    castLockRef.current = true;
+    setMissHint(null);
+    const visualY = Number.isFinite(hitFish.renderY) ? (hitFish.renderY as number) : hitFish.y;
+    bobberRef.current = { x: hitFish.x, y: visualY, activeUntil: performance.now() + 900 };
+    rippleRef.current = { x: hitFish.x, y: visualY, start: performance.now(), hit: true };
+    void Promise.resolve(onFishHit(hitFish, Math.round(tapX), Math.round(tapY))).finally(() => {
+      window.setTimeout(() => {
+        castLockRef.current = false;
+      }, 280);
+    });
+  };
+
+  return (
+    <div className="space-y-1.5">
+      <div className="relative w-full rounded-2xl overflow-hidden border border-cyan-400/30 bg-[#041C32] shadow-inner">
+        <canvas
+          ref={canvasRef}
+          onPointerDown={handleCanvasPointerDown}
+          className={`w-full block touch-none select-none ${
+            disabled ? 'opacity-80 cursor-not-allowed' : 'cursor-crosshair'
+          }`}
+          style={{ aspectRatio: `${POND_W} / ${POND_H}` }}
+        />
+        {missHint && (
+          <div className="pointer-events-none absolute bottom-1.5 left-1/2 -translate-x-1/2 px-2.5 py-0.5 rounded-lg bg-slate-950/90 border border-amber-400/40 text-[10px] font-bold text-amber-200 whitespace-nowrap">
+            {missHint}
+          </div>
+        )}
+      </div>
+      <p className="text-[10px] text-slate-400 text-center">
+        Tap a swimming fish directly (tapping empty water will not cast).
+      </p>
+    </div>
+  );
+}
 
 export interface ArcadePlayerInfo {
   uid: string;
@@ -55,6 +353,30 @@ export function ArcadeGameArenas({
 }) {
   const [power, setPower] = useState(74);
   const [angle, setAngle] = useState(0);
+  const [showOdds, setShowOdds] = useState(false);
+  const [timingPos, setTimingPos] = useState(50);
+
+  useEffect(() => {
+    if (gameType !== 'lucky_fishing' || state.phase === 'FINISHED') return;
+    let dir = 1;
+    const t = window.setInterval(() => {
+      setTimingPos((p) => {
+        const next = p + dir * 4;
+        if (next >= 100) {
+          dir = -1;
+          return 100;
+        }
+        if (next <= 0) {
+          dir = 1;
+          return 0;
+        }
+        return next;
+      });
+    }, 45);
+    return () => window.clearInterval(t);
+  }, [gameType, state.phase]);
+
+  const timingAccuracy = Math.max(0.1, Math.min(1, 1 - Math.abs(timingPos - 50) / 50));
 
   const activePlayer = players[state.turnIndex] || players[0];
   const isMyTurn = activePlayer?.uid === myUid && state.phase !== 'FINISHED';
@@ -261,7 +583,7 @@ export function ArcadeGameArenas({
         <div className="rounded-[20px] bg-[#111A28] border border-[#24364A] p-4 space-y-3">
           <div className="flex items-center justify-between text-xs">
             <span className="font-bold text-emerald-300">
-              Balls Left: {state.data?.ballsLeft ?? 7} · 8-Ball:{' '}
+              Balls Left: {state.data?.ballsLeft ?? 15} · 8-Ball:{' '}
               {state.data?.eightBallUnlocked ? 'Unlocked!' : 'Locked'}
             </span>
             <span className="font-mono-num text-[#CBD5E1]">Cue Power {power}%</span>
@@ -357,38 +679,138 @@ export function ArcadeGameArenas({
         </div>
       )}
 
-      {gameType === 'lucky_fishing' && (
-        <div className="rounded-[20px] bg-[#111A28] border border-[#24364A] p-4 space-y-3">
-          <div className="flex items-center justify-between text-xs">
-            <span className="font-bold text-cyan-300">
-              Latest Catch: {state.data?.lastCatch || 'Cast your line!'}
-            </span>
-            <span className="font-mono-num text-[#F5C542]">
-              Casts Left: {Math.max(0, state.maxRounds - state.round + 1)}
-            </span>
-          </div>
-          <div className="grid grid-cols-2 gap-2.5">
-            <button
-              type="button"
+      {gameType === 'lucky_fishing' && (() => {
+        const loc = FISHING_LOCATION_CATALOG.find((l) => l.id === state.data?.locationId) || FISHING_LOCATION_CATALOG[0];
+        const rod = FISHING_ROD_CATALOG.find((r) => r.id === state.data?.rodId) || FISHING_ROD_CATALOG[0];
+        const catchesLog: any[] = Array.isArray(state.data?.catchesLog) ? state.data.catchesLog : [];
+        return (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="rounded-[20px] bg-[#111A28] border border-[#24364A] p-3.5 space-y-2.5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                <span className="px-2 py-0.5 rounded-md bg-cyan-500/15 border border-cyan-400/35 text-cyan-200 text-[10px] font-bold">
+                  {loc?.name || 'Sunset Pier'}
+                </span>
+                <span className="px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-400/35 text-amber-200 text-[10px] font-bold">
+                  {rod?.name || 'Bamboo Rod'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowOdds((v) => !v)}
+                  className="px-2 py-0.5 rounded-md bg-[#0B1220] border border-[#2C425E] text-[10px] font-bold text-slate-300 hover:text-white cursor-pointer"
+                >
+                  {showOdds ? 'Hide Odds' : 'Rarity Odds'}
+                </button>
+              </div>
+              <span className="font-mono-num text-[#F5C542] shrink-0">
+                Casts Left: {Math.max(0, state.maxRounds - state.round + 1)}
+              </span>
+            </div>
+
+            {showOdds && (
+              <div className="rounded-xl bg-[#070B14] border border-cyan-400/30 p-2.5 grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[10px]">
+                {FISHING_RARITY_ODDS_DISPLAY.map((entry) => (
+                  <div key={entry.rarity} className="rounded-lg bg-[#0D1626] px-2 py-1 flex items-center justify-between">
+                    <span className="font-bold text-slate-200">{entry.rarity}</span>
+                    <span className="font-mono-num text-[#F5C542] font-bold">{entry.pct}%</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <p className="text-[11px] font-bold text-cyan-300 truncate">
+              Latest Catch: {state.data?.lastCatch || 'Tap a fish or time the bar to cast!'}
+            </p>
+
+            <LuckyFishingPondCanvas
               disabled={busy || !isMyTurn}
-              onClick={() => void fireAction('CAST', { depth: 'REEF' }, '#38BDF8')}
-              className="min-h-[50px] rounded-xl rivo-electric-gradient hover:brightness-110 disabled:opacity-45 text-white text-xs font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer active:scale-[0.97]"
-            >
-              <Fish className="w-4 h-4" />
-              <span>Cast Shallow Reef</span>
-            </button>
-            <button
-              type="button"
-              disabled={busy || !isMyTurn}
-              onClick={() => void fireAction('CAST', { depth: 'DEEP_GOLD' }, '#F5C542')}
-              className="min-h-[50px] rounded-xl bg-amber-500/25 hover:bg-amber-500/35 border border-amber-400/50 disabled:opacity-45 text-amber-100 text-xs font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer active:scale-[0.97]"
-            >
-              <Sparkles className="w-4 h-4 text-[#F5C542]" />
-              <span>Deep Golden Lure</span>
-            </button>
+              lastCatch={String(state.data?.lastCatch || '')}
+              onFishHit={(fish, tapX, tapY) =>
+                fireAction(
+                  'CAST',
+                  {
+                    depth: fish.depth,
+                    fishId: fish.id,
+                    tapX,
+                    tapY,
+                    timingAccuracy: Number(timingAccuracy.toFixed(2)),
+                  },
+                  fish.depth === 'DEEP_GOLD' ? '#F5C542' : '#38BDF8'
+                )
+              }
+            />
+
+            {/* Interactive Timing Gauge */}
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[10px] font-bold text-slate-300">
+                <span>Reel Timing Gauge</span>
+                <span className="font-mono-num text-emerald-300">
+                  {Math.round(timingAccuracy * 100)}% Precision
+                </span>
+              </div>
+              <div className="relative h-3 rounded-full bg-[#070B14] border border-white/10 overflow-hidden">
+                <div className="absolute inset-y-0 left-[38%] right-[38%] bg-emerald-500/35" />
+                <div className="absolute inset-y-0 left-[47%] right-[47%] bg-amber-400/60" />
+                <div
+                  className="absolute top-0 bottom-0 w-1.5 -ml-0.5 rounded-full bg-white shadow-[0_0_8px_#fff]"
+                  style={{ left: `${timingPos}%` }}
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                disabled={busy || !isMyTurn}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void fireAction(
+                    'CAST',
+                    { depth: 'REEF', timingAccuracy: Number(timingAccuracy.toFixed(2)) },
+                    '#38BDF8'
+                  );
+                }}
+                className="min-h-[46px] px-3 rounded-xl rivo-electric-gradient hover:brightness-110 disabled:opacity-45 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.97]"
+              >
+                <Fish className="w-4 h-4 shrink-0" />
+                <span>Cast Shallow Reef</span>
+              </button>
+              <button
+                type="button"
+                disabled={busy || !isMyTurn}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void fireAction(
+                    'CAST',
+                    { depth: 'DEEP_GOLD', timingAccuracy: Number(timingAccuracy.toFixed(2)) },
+                    '#F5C542'
+                  );
+                }}
+                className="min-h-[46px] px-3 rounded-xl bg-amber-500/25 hover:bg-amber-500/35 border border-amber-400/50 disabled:opacity-45 text-amber-100 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.97]"
+              >
+                <Sparkles className="w-4 h-4 text-[#F5C542] shrink-0" />
+                <span>Deep Golden Lure</span>
+              </button>
+            </div>
+
+            {catchesLog.length > 0 && (
+              <div className="rounded-xl bg-[#070B14] border border-[#1E2E44] p-2 max-h-20 overflow-y-auto space-y-1">
+                {catchesLog.slice(-4).reverse().map((c, idx) => (
+                  <p key={idx} className="text-[10px] text-slate-300 flex items-center justify-between gap-2">
+                    <span className="truncate">
+                      <span className="text-white font-bold">{c.username || 'Angler'}</span> caught{' '}
+                      <span className="text-cyan-300 font-bold">{c.name}</span> ({c.weightKg}kg)
+                    </span>
+                    <span className="text-[#F5C542] font-mono-num shrink-0">+{c.points}</span>
+                  </p>
+                ))}
+              </div>
+            )}
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {gameType === 'kart_smash' && (
         <div className="rounded-[20px] bg-[#111A28] border border-[#24364A] p-4 space-y-3">

@@ -1,14 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  Bot,
   Check,
   Copy,
   Hand,
+  Lock,
+  Mic,
+  MicOff,
   Play,
   RefreshCw,
   Smile,
   Sparkles,
+  Unlock,
   UserPlus,
   Users,
   X,
@@ -67,12 +70,15 @@ export interface GameLobby3DProps {
   myCharacter: VoxelCharacterConfig;
   savingCharacter?: boolean;
   mode?: 'FREE' | 'PAID';
+  isLocked?: boolean;
+  voiceEnabled?: boolean;
   voice?: GameMatchVoiceController;
   onCopyCode: () => void;
   onStartMatch: () => void;
-  onFillPracticeBots?: () => void;
   onToggleReady: () => void;
   onInvite: () => void;
+  onToggleLock?: () => void;
+  onToggleVoice?: () => void;
   onSendEmote: (emoteId: string) => void;
   onSaveCharacter: (cfg: VoxelCharacterConfig) => Promise<void> | void;
 }
@@ -101,12 +107,15 @@ export default function GameLobby3D({
   myCharacter,
   savingCharacter = false,
   mode = 'FREE',
+  isLocked = false,
+  voiceEnabled = true,
   voice,
   onCopyCode,
   onStartMatch,
-  onFillPracticeBots,
   onToggleReady,
   onInvite,
+  onToggleLock,
+  onToggleVoice,
   onSendEmote,
   onSaveCharacter,
 }: GameLobby3DProps) {
@@ -310,6 +319,38 @@ export default function GameLobby3D({
             {players.length}/{maxPlayers}
           </span>
         </div>
+
+        {isHost && onToggleLock && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onToggleLock}
+            aria-label={isLocked ? 'Unlock room' : 'Lock room'}
+            className={`min-h-[44px] min-w-[44px] px-2.5 rounded-xl border text-xs font-bold inline-flex items-center justify-center gap-1 shadow-md cursor-pointer ${
+              isLocked
+                ? 'bg-rose-500/25 border-rose-400/60 text-rose-200'
+                : 'bg-[#0B1220]/90 border-white/15 text-white'
+            }`}
+          >
+            {isLocked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
+          </button>
+        )}
+
+        {isHost && onToggleVoice && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onToggleVoice}
+            aria-label={voiceEnabled ? 'Disable room voice' : 'Enable room voice'}
+            className={`min-h-[44px] min-w-[44px] px-2.5 rounded-xl border text-xs font-bold inline-flex items-center justify-center gap-1 shadow-md cursor-pointer ${
+              voiceEnabled
+                ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                : 'bg-slate-800/90 border-slate-500 text-slate-300'
+            }`}
+          >
+            {voiceEnabled ? <Mic className="w-3.5 h-3.5" /> : <MicOff className="w-3.5 h-3.5" />}
+          </button>
+        )}
       </div>
 
       {/* TOP-RIGHT HUD: Match Voice + Compact Wave & Avatar Customize Triggers */}
@@ -470,18 +511,6 @@ export default function GameLobby3D({
                 <span className="break-words text-center leading-tight">
                   {myReady ? 'Ready ✓ (Tap to Unready)' : 'Tap to Ready Up'}
                 </span>
-              </button>
-            )}
-
-            {isHost && mode === 'FREE' && missingPlayers > 0 && onFillPracticeBots && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={onFillPracticeBots}
-                className="shrink-0 min-h-[48px] px-3 rounded-xl bg-sky-500/25 hover:bg-sky-500/35 border border-sky-400/60 text-sky-100 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shadow-md cursor-pointer disabled:opacity-45"
-              >
-                <Bot className="w-4 h-4 shrink-0" />
-                <span>Fill Bots</span>
               </button>
             )}
 

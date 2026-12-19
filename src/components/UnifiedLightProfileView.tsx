@@ -37,10 +37,11 @@ import {
   renderTagBitmapToFixedSlot,
   type RenderedTagSlotBitmap,
 } from '../lib/tagSlotNormalizer';
+import { RELATIONSHIP_TAG_DEFS } from '../config/roomConfig';
 import {
-  RELATIONSHIP_TAG_DEFS,
-  computeRelationshipTagLevel,
-} from '../config/roomConfig';
+  computeBffBondLevel,
+  getBffTagEffectiveBondPoints,
+} from '../config/bffConfig';
 import {
   AvatarWithFrame,
   RIVO_ASSETS,
@@ -49,10 +50,7 @@ import {
   getGiftArtwork,
   getVipNameColorClass,
 } from './RivoBrand';
-import {
-  RivoCharmBadge,
-  getCharmBatchInfo,
-} from './RivoBadges';
+import { RivoCharmShowcase } from './RivoBadges';
 import { VipBadge } from './VipBadge';
 import type { AvatarFrameLayoutMetrics } from './AvatarWithFrame';
 import { CoupleRingBlessingBadge } from './CoupleRingBlessingBadge';
@@ -474,14 +472,24 @@ function AchievementTagImage({
   );
 }
 
-function GiftIconThumb({ gift }: { gift: PublicProfileGiftSummary }) {
+function GiftIconThumb({
+  gift,
+  size = 'strip',
+}: {
+  gift: PublicProfileGiftSummary;
+  size?: 'strip' | 'modal';
+}) {
   const [failed, setFailed] = useState(false);
   const src = getGiftArtwork(gift.giftId, gift.iconKey);
+  const sizeClass =
+    size === 'modal'
+      ? 'w-16 h-16 sm:w-20 sm:h-20 rounded-2xl p-2'
+      : 'w-14 h-14 sm:w-16 sm:h-16 rounded-2xl p-1.5';
 
   return (
     <div
       title={`${gift.giftName} ×${gift.totalCount}`}
-      className="w-10 h-10 rounded-xl bg-rivo-elevated border border-rivo-border flex items-center justify-center p-1 shrink-0 overflow-hidden"
+      className={`${sizeClass} bg-rivo-elevated border border-rivo-border flex items-center justify-center shrink-0 overflow-hidden`}
     >
       {src && !failed ? (
         <img
@@ -494,7 +502,7 @@ function GiftIconThumb({ gift }: { gift: PublicProfileGiftSummary }) {
           className="w-full h-full object-contain"
         />
       ) : (
-        <Gift className="w-4 h-4 text-pink-400" />
+        <Gift className="w-6 h-6 text-pink-400" />
       )}
     </div>
   );
@@ -503,7 +511,7 @@ function GiftIconThumb({ gift }: { gift: PublicProfileGiftSummary }) {
 /** Dark-theme skeleton loader matching the exact compact dark profile layout */
 export function ProfileLightSkeleton({ onBack }: { onBack?: () => void }) {
   return (
-    <div className="min-h-screen bg-rivo-bg text-white relative overflow-hidden">
+    <div className="min-h-screen min-h-[100dvh] bg-rivo-bg text-white relative overflow-hidden">
       {onBack && (
         <div className="fixed top-3 left-4 z-30">
           <button
@@ -844,9 +852,12 @@ export const UnifiedLightProfileView: React.FC<UnifiedLightProfileViewProps> = (
       list.push(tag);
     }
     return list.sort((a, b) => {
-      const la = a.tagLevel || computeRelationshipTagLevel(a.giftCoinsTotal || a.winningBid || 0).level;
-      const lb = b.tagLevel || computeRelationshipTagLevel(b.giftCoinsTotal || b.winningBid || 0).level;
+      const pa = getBffTagEffectiveBondPoints(a);
+      const pb = getBffTagEffectiveBondPoints(b);
+      const la = a.tagLevel || computeBffBondLevel(pa).level;
+      const lb = b.tagLevel || computeBffBondLevel(pb).level;
       if (lb !== la) return lb - la;
+      if (pb !== pa) return pb - pa;
       const ta = new Date(a.updatedAt || a.wonAt || 0).getTime();
       const tb = new Date(b.updatedAt || b.wonAt || 0).getTime();
       return tb - ta;
@@ -861,7 +872,7 @@ export const UnifiedLightProfileView: React.FC<UnifiedLightProfileViewProps> = (
   // Missing user or error state (dark themed)
   if (!profile || error) {
     return (
-      <div className="min-h-screen bg-rivo-bg text-white flex flex-col items-center justify-center px-6 text-center">
+      <div className="min-h-screen min-h-[100dvh] bg-rivo-bg text-white flex flex-col items-center justify-center px-6 text-center">
         {onBack && (
           <button
             type="button"
@@ -904,7 +915,7 @@ export const UnifiedLightProfileView: React.FC<UnifiedLightProfileViewProps> = (
   // Blocked user state (dark themed)
   if (!isOwnProfile && (profile.privacy.hasBlockedMe || profile.privacy.isBlockedByMe)) {
     return (
-      <div className="min-h-screen bg-rivo-bg text-white flex flex-col items-center justify-center px-6 text-center">
+      <div className="min-h-screen min-h-[100dvh] bg-rivo-bg text-white flex flex-col items-center justify-center px-6 text-center">
         {onBack && (
           <button
             type="button"
@@ -1057,7 +1068,7 @@ export const UnifiedLightProfileView: React.FC<UnifiedLightProfileViewProps> = (
 
       {/* Sticky Top Header Bar (z-40: strictly above cover z-0 and avatar frame z-20) */}
       <header
-        className={`fixed top-0 left-0 right-0 z-40 transition-colors duration-200 ${
+        className={`fixed top-0 left-0 right-0 z-40 pt-[env(safe-area-inset-top)] transition-colors duration-200 ${
           embeddedInTab ? 'lg:left-64' : ''
         } ${
           headerSolid
@@ -1449,39 +1460,28 @@ export const UnifiedLightProfileView: React.FC<UnifiedLightProfileViewProps> = (
             </div>
           </div>
 
-          {/* Header Stats Row: Lv.N + Crown/Charm Badge + Charm Points aligned in one row + Optional Family Tag */}
+          {/* Header Stats Row: Lv.N + Box-Free Charm Achievement + Optional Family Tag */}
           {(() => {
-            const charmBadgeInfo = getCharmBatchInfo(user.charmLevel || 1, user.charmTier);
-            const isLongCharm = charmCount >= PROFILE_UI_CONFIG.headerCharmCompactThreshold;
+            const charmLevelVal = Math.max(1, Math.floor(user.charmLevel || 1));
             const familyIcon = profile.familySummary?.iconKey;
             const familyHasImageIcon = Boolean(
               familyIcon && (familyIcon.startsWith('/') || /^https?:\/\//i.test(familyIcon))
             );
             return (
               <div className="profile-header-stats-row">
-                <div className="inline-flex items-center gap-2.5 sm:gap-3 flex-nowrap shrink-0 min-w-0">
+                <div className="inline-flex items-center gap-3.5 sm:gap-4 flex-nowrap shrink-0 min-w-0">
                   <span className="flex-none inline-flex items-center gap-1 text-[19px] sm:text-[20px] font-bold leading-none text-white tabular-nums whitespace-nowrap">
                     <span>Lv.{displayLevel}</span>
                     <LevelCrownIcon level={displayLevel} size={16} />
                   </span>
 
-                  <div className="inline-flex items-center gap-1.5 sm:gap-2 flex-none">
-                    <span className="h-9 sm:h-10 w-auto flex-none inline-flex items-center justify-center">
-                      <img
-                        src={charmBadgeInfo.path}
-                        alt={`Charm tier ${charmBadgeInfo.tierLabel}`}
-                        draggable={false}
-                        className="h-full w-auto max-w-[60px] object-contain object-center block select-none"
-                      />
-                    </span>
-                    <span
-                      className={`${
-                        isLongCharm ? 'text-[17px] sm:text-[18px]' : 'text-[19px] sm:text-[20px]'
-                      } font-semibold leading-none whitespace-nowrap text-left tabular-nums text-[#F5C542] flex-none`}
-                    >
-                      {charmCount.toLocaleString()}
-                    </span>
-                  </div>
+                  <RivoCharmShowcase
+                    charmLevel={charmLevelVal}
+                    charmPoints={charmCount}
+                    charmTier={user.charmTier}
+                    variant="profile"
+                    className="flex-none"
+                  />
                 </div>
 
                 {profile.familySummary && (
@@ -1564,24 +1564,24 @@ export const UnifiedLightProfileView: React.FC<UnifiedLightProfileViewProps> = (
               <button
                 type="button"
                 onClick={() => setShowGiftWallSheet(true)}
-                className="mt-2 w-full rounded-2xl bg-rivo-card border border-rivo-border/70 hover:border-rivo-border px-3.5 py-3 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
+                className="mt-2.5 w-full rounded-2xl bg-rivo-card border border-rivo-border/70 hover:border-rivo-border px-4 py-3.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 text-left transition-colors cursor-pointer"
               >
-                <div className="flex items-center gap-2 min-w-0 overflow-hidden">
+                <div className="flex items-center flex-wrap gap-2.5 min-w-0">
                   {giftItems.length > 0 ? (
                     giftItems.slice(0, 4).map((g) => (
-                      <GiftIconThumb key={g.giftId} gift={g} />
+                      <GiftIconThumb key={g.giftId} gift={g} size="strip" />
                     ))
                   ) : (
-                    <div className="flex items-center gap-2 text-[13px] text-rivo-muted">
-                      <div className="w-10 h-10 rounded-xl bg-rivo-elevated border border-rivo-border flex items-center justify-center shrink-0">
-                        <Gift className="w-4 h-4 text-rivo-muted" />
+                    <div className="flex items-center gap-3 text-[13px] text-rivo-muted">
+                      <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-rivo-elevated border border-rivo-border flex items-center justify-center shrink-0">
+                        <Gift className="w-6 h-6 text-rivo-muted" />
                       </div>
                       <span>No gifts received yet</span>
                     </div>
                   )}
                 </div>
 
-                <div className="flex items-center gap-4 shrink-0 text-right">
+                <div className="flex items-center gap-4 shrink-0 text-right ml-auto">
                   <div>
                     <p className="text-[18px] font-bold font-mono-num leading-tight text-white tabular-nums">
                       {formatCompactCount(totalGifts)}
@@ -1974,13 +1974,13 @@ export const UnifiedLightProfileView: React.FC<UnifiedLightProfileViewProps> = (
                   )}
                 </div>
               ) : (
-                <div className="grid grid-cols-3 gap-2.5">
+                <div className="grid grid-cols-3 gap-3">
                   {giftItems.map((gift) => (
                     <div
                       key={gift.giftId}
-                      className="rounded-2xl bg-rivo-bg border border-rivo-border/70 p-3 flex flex-col items-center text-center gap-1.5"
+                      className="rounded-2xl bg-rivo-bg border border-rivo-border/70 p-3.5 flex flex-col items-center text-center gap-2"
                     >
-                      <GiftIconThumb gift={gift} />
+                      <GiftIconThumb gift={gift} size="modal" />
                       <p className="text-xs font-semibold text-white truncate w-full">
                         {gift.giftName}
                       </p>
@@ -2227,21 +2227,14 @@ export const UnifiedLightProfileView: React.FC<UnifiedLightProfileViewProps> = (
               </div>
 
               {/* Charm & VIP Summary */}
-              <div className="grid grid-cols-2 gap-3">
-                <div className="rounded-2xl bg-rivo-bg border border-rivo-border/70 p-3.5 space-y-2">
-                  <span className="text-[11px] uppercase tracking-wider text-rivo-muted block">
-                    Charm
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <RivoCharmBadge
-                      batch={user.charmLevel || 1}
-                      tier={user.charmTier}
-                      size="sm"
-                    />
-                    <span className="text-base font-bold font-mono-num text-white tabular-nums">
-                      {charmCount.toLocaleString()}
-                    </span>
-                  </div>
+              <div className="grid grid-cols-2 gap-3 items-center">
+                <div className="py-2 px-1 flex items-center justify-center">
+                  <RivoCharmShowcase
+                    charmLevel={Math.max(1, Math.floor(user.charmLevel || 1))}
+                    charmPoints={charmCount}
+                    charmTier={user.charmTier}
+                    variant="modal"
+                  />
                 </div>
 
                 <div className="rounded-2xl bg-rivo-bg border border-rivo-border/70 p-3.5 space-y-2">

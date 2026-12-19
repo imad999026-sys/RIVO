@@ -45,8 +45,17 @@ service cloud.firestore {
           request.auth.token.role == 'superAdmin' ||
           (exists(/databases/$(database)/documents/roles/$(request.auth.uid)) &&
             get(/databases/$(database)/documents/roles/$(request.auth.uid)).data.role in ['admin', 'superAdmin']) ||
-          exists(/databases/$(database)/documents/admin_roles/$(request.auth.uid))
+          (exists(/databases/$(database)/documents/admin_roles/$(request.auth.uid)) &&
+            get(/databases/$(database)/documents/admin_roles/$(request.auth.uid)).data.role in ['SUPER_ADMIN', 'ADMIN', 'FINANCE_ADMIN', 'MODERATOR', 'GIFT_MANAGER', 'EVENT_MANAGER'])
         )
+      );
+    }
+
+    function isSupportStaff() {
+      return isAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admin_roles/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/admin_roles/$(request.auth.uid)).data.role == 'SUPPORT_STAFF'
       );
     }
 
@@ -284,7 +293,7 @@ service cloud.firestore {
       return data.keys().hasAll(['userId', 'type', 'title', 'body', 'isRead', 'createdAt'])
         && data.keys().hasOnly(['userId', 'type', 'title', 'body', 'isRead', 'createdAt'])
         && isValidId(data.userId)
-        && data.type in ['FRIEND_REQUEST', 'MESSAGE', 'ROOM_INVITE', 'GIFT', 'VIP', 'EVENT', 'SYSTEM']
+        && data.type in ['FRIEND_REQUEST', 'MESSAGE', 'ROOM_INVITE', 'GIFT', 'VIP', 'EVENT', 'SYSTEM', 'PAYMENT', 'SUPPORT', 'ADMIN']
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
         && data.body is string && data.body.size() >= 1 && data.body.size() <= 400
         && data.isRead is bool
@@ -295,7 +304,7 @@ service cloud.firestore {
       return data.keys().hasAll(['uid', 'role', 'assignedBy', 'updatedAt'])
         && data.keys().hasOnly(['uid', 'role', 'assignedBy', 'updatedAt'])
         && data.uid == userId && isValidId(data.uid)
-        && data.role in ['SUPER_ADMIN', 'FINANCE_ADMIN', 'MODERATOR', 'GIFT_MANAGER', 'EVENT_MANAGER']
+        && data.role in ['SUPER_ADMIN', 'ADMIN', 'FINANCE_ADMIN', 'MODERATOR', 'SUPPORT_STAFF', 'GIFT_MANAGER', 'EVENT_MANAGER']
         && isValidId(data.assignedBy)
         && data.updatedAt == request.time;
     }
@@ -450,8 +459,8 @@ service cloud.firestore {
     // --- Moderation & Safety Reports ---
     match /reports/{reportId} {
       allow get: if isVerifiedUser() && isValidId(reportId)
-        && (existing().reporterId == request.auth.uid || isAdmin());
-      allow list: if isAdmin() && resource.data.status is string;
+        && (existing().reporterId == request.auth.uid || isSupportStaff());
+      allow list: if isSupportStaff() && resource.data.status is string;
       allow create: if isVerifiedUser() && isValidId(reportId)
         && isValidModerationReport(incoming())
         && incoming().status == 'OPEN'

@@ -10,11 +10,15 @@ import {
 import { getRoomRoleLimitsForLevel } from '../src/config/roomConfig';
 import { getCumulativeRoomPointsForLevel } from '../src/config/levelConfig';
 import {
+  QUIZ_BATTLE_QUESTIONS,
+} from '../src/config/gamesConfig.ts';
+import {
   computeBffBondLevel,
   getBffTagEffectiveBondPoints,
 } from '../src/config/bffConfig.ts';
 import type {
   AdminAuditLog,
+  AdminQuizQuestionRecord,
   AdminRole,
   AnimatedFrameItem,
   BatchDefinitionRecord,
@@ -33,8 +37,13 @@ import type {
   DailyTaskChestStatus,
   DailyTaskItem,
   DivorceRecord,
+  GameAnnouncementRecord,
+  GameAssetToggleConfig,
   GameConfigState,
+  GameCrashLogRecord,
   GameMatchRecord,
+  GameSuspiciousActivityRecord,
+  GameTournamentRecord,
   GiftItem,
   GiftReturnRewardConfig,
   GiftReturnRewardRecord,
@@ -143,6 +152,25 @@ import {
   isRemoteStateStoreConfigured,
   saveRemoteStoreJson,
 } from './remoteStateSync.ts';
+import { recordStoreWrite } from './perfMonitor.ts';
+import {
+  appendAuditLogPg,
+  applyWalletDeltaPg,
+  checkPostgresHealth,
+  claimIdempotencyKeyPg,
+  claimUtrPg,
+  closePostgresPool,
+  getMigrationVerificationPg,
+  hasIdempotencyKeyPg,
+  hasUtrPg,
+  initPostgresIfConfigured,
+  isPostgresConnected,
+  releaseIdempotencyKeyPg,
+  releaseUtrPg,
+  type AtomicWalletDeltaResult,
+  type MigrationVerificationReport,
+  type PostgresHealthReport,
+} from './postgresRepo.ts';
 
 export const BOOTSTRAPPED_SUPER_ADMIN_EMAIL = 'i43644464@gmail.com';
 
@@ -150,6 +178,10 @@ const DATA_DIR = getWritableDataDir();
 const STORE_PATH = path.join(DATA_DIR, 'rivo-store.json');
 let remoteStoreDirty = false;
 let lastRemoteHydrateAtMs = 0;
+let dataDirEnsured = false;
+let deferredSaveTimer: ReturnType<typeof setTimeout> | null = null;
+let deferredSaveDeadlineMs = 0;
+let pendingLocalDirty = false;
 
 export interface UserActiveSessionRecord {
   uid: string;
@@ -294,8 +326,17 @@ export interface PersistedStore {
       streakBonusEarnedToday: number;
       voxelCharacter?: Record<string, unknown>;
       favoriteGameIds?: string[];
+      dailyQuizLastDate?: string;
+      statsByGame?: Record<string, import('../src/types/rivo').UserPerGameStats>;
+      fishingRecords?: Record<string, { caughtCount: number; maxWeightKg: number; name: string; rarity: string }>;
     }
   >;
+  quizQuestions?: AdminQuizQuestionRecord[];
+  gameTournaments?: GameTournamentRecord[];
+  gameAnnouncements?: GameAnnouncementRecord[];
+  gameSuspiciousLogs?: GameSuspiciousActivityRecord[];
+  gameCrashLogs?: GameCrashLogRecord[];
+  gameAssetConfig?: GameAssetToggleConfig;
   weeklyGameLeaderboard?: Record<
     string,
     Record<
@@ -316,8 +357,29 @@ export interface PersistedStore {
   >;
   appConfig: {
     welcomeBackInactivityDays: number;
+    maintenanceMode?: boolean;
+    maintenanceMessage?: string;
+    featureFlags?: {
+      voiceRoomsEnabled: boolean;
+      gamesEnabled: boolean;
+      communityGiftsEnabled: boolean;
+      familiesEnabled: boolean;
+      marriageEnabled: boolean;
+      dailyRewardsEnabled: boolean;
+      newRegistrationsEnabled: boolean;
+    };
   };
 }
+
+export const DEFAULT_APP_FEATURE_FLAGS = {
+  voiceRoomsEnabled: true,
+  gamesEnabled: true,
+  communityGiftsEnabled: true,
+  familiesEnabled: true,
+  marriageEnabled: true,
+  dailyRewardsEnabled: true,
+  newRegistrationsEnabled: true,
+};
 
 export const DEFAULT_PROFILE_COVER = '/assets/images/rivo_profile_cover_default_1795608069917.jpg';
 export const VIP_COINS_PER_POINT = VIP_GIFT_COINS_PER_POINT;
@@ -672,20 +734,50 @@ export function isVipExclusiveFrameId(frameId: string | null | undefined): boole
   return isVipOnlyFrame(frameId);
 }
 
+export function buildDefaultQuizQuestions(): AdminQuizQuestionRecord[] {
+  const now = new Date().toISOString();
+  return QUIZ_BATTLE_QUESTIONS.map((q) => ({
+    id: q.id,
+    category: q.category,
+    difficulty: q.difficulty || 'MEDIUM',
+    prompt: q.prompt,
+    options: [...q.options] as [string, string, string, string],
+    correctIndex: q.correctIndex,
+    approved: true,
+    createdBy: 'system',
+    createdAt: now,
+  }));
+}
+
+export function buildDefaultCentralGameRules(): GameConfigState['gameRules'] {
+  return {
+    space_traitor: { enabled: true, minPlayers: 4, maxPlayers: 10, turnTimeoutSec: 30, offlineForfeitSec: 30, pauseAllowed: true, defaultVisibility: 'PUBLIC', allowPrivate: true, allowPublic: true, matchDurationSec: 600, voiceEnabled: true, allowedModes: ['FREE', 'PAID'] },
+    ludo_royale: { enabled: true, minPlayers: 2, maxPlayers: 4, turnTimeoutSec: 15, offlineForfeitSec: 30, pauseAllowed: true, defaultVisibility: 'PUBLIC', allowPrivate: true, allowPublic: true, matchDurationSec: 600, voiceEnabled: true, allowedModes: ['FREE', 'PAID'] },
+    quiz_battle: { enabled: true, minPlayers: 2, maxPlayers: 4, turnTimeoutSec: 15, offlineForfeitSec: 30, pauseAllowed: true, defaultVisibility: 'PUBLIC', allowPrivate: true, allowPublic: true, matchDurationSec: 240, voiceEnabled: true, allowedModes: ['FREE', 'PAID'] },
+    carrom_adda: { enabled: true, minPlayers: 2, maxPlayers: 4, turnTimeoutSec: 30, offlineForfeitSec: 30, pauseAllowed: true, defaultVisibility: 'PUBLIC', allowPrivate: true, allowPublic: true, matchDurationSec: 600, voiceEnabled: true, allowedModes: ['FREE', 'PAID'] },
+    pool_8ball: { enabled: true, minPlayers: 2, maxPlayers: 2, turnTimeoutSec: 30, offlineForfeitSec: 30, pauseAllowed: true, defaultVisibility: 'PUBLIC', allowPrivate: true, allowPublic: true, matchDurationSec: 600, voiceEnabled: true, allowedModes: ['FREE', 'PAID'] },
+    chess_duel: { enabled: true, minPlayers: 2, maxPlayers: 2, turnTimeoutSec: 45, offlineForfeitSec: 30, pauseAllowed: true, defaultVisibility: 'PUBLIC', allowPrivate: true, allowPublic: true, matchDurationSec: 300, voiceEnabled: true, allowedModes: ['FREE', 'PAID'] },
+    lucky_fishing: { enabled: true, minPlayers: 2, maxPlayers: 4, turnTimeoutSec: 30, offlineForfeitSec: 30, pauseAllowed: true, defaultVisibility: 'PUBLIC', allowPrivate: true, allowPublic: true, matchDurationSec: 300, voiceEnabled: true, allowedModes: ['FREE', 'PAID'] },
+    kart_smash: { enabled: true, minPlayers: 2, maxPlayers: 6, turnTimeoutSec: 30, offlineForfeitSec: 30, pauseAllowed: true, defaultVisibility: 'PUBLIC', allowPrivate: true, allowPublic: true, matchDurationSec: 240, voiceEnabled: true, allowedModes: ['FREE', 'PAID'] },
+  };
+}
+
 export function buildDefaultGameConfig(): GameConfigState {
   return {
     entryModes: [
-      { entryFeeCoins: 0, winningPrizeCoins: 0, enabled: true, label: 'Friendly Match (Free)' },
-      { entryFeeCoins: 10, winningPrizeCoins: 50, enabled: true, label: '10 Coins → Win 50' },
-      { entryFeeCoins: 25, winningPrizeCoins: 100, enabled: true, label: '25 Coins → Win 100' },
-      { entryFeeCoins: 50, winningPrizeCoins: 200, enabled: true, label: '50 Coins → Win 200' },
-      { entryFeeCoins: 100, winningPrizeCoins: 400, enabled: true, label: '100 Coins → Win 400' },
-      { entryFeeCoins: 250, winningPrizeCoins: 1000, enabled: true, label: '250 Coins → Win 1,000' },
-      { entryFeeCoins: 500, winningPrizeCoins: 2000, enabled: true, label: '500 Coins → Win 2,000' },
+      { id: 'mode_free', entryFeeCoins: 0, winningPrizeCoins: 0, enabled: true, label: 'Friendly Match (Free)' },
+      { id: 'mode_10', entryFeeCoins: 10, winningPrizeCoins: 50, enabled: true, label: '10 Coins → Win 50' },
+      { id: 'mode_25', entryFeeCoins: 25, winningPrizeCoins: 100, enabled: true, label: '25 Coins → Win 100' },
+      { id: 'mode_50', entryFeeCoins: 50, winningPrizeCoins: 200, enabled: true, label: '50 Coins → Win 200' },
+      { id: 'mode_100', entryFeeCoins: 100, winningPrizeCoins: 400, enabled: true, label: '100 Coins → Win 400' },
+      { id: 'mode_250', entryFeeCoins: 250, winningPrizeCoins: 1000, enabled: true, label: '250 Coins → Win 1,000' },
+      { id: 'mode_500', entryFeeCoins: 500, winningPrizeCoins: 2000, enabled: true, label: '500 Coins → Win 2,000' },
     ],
     platformRewardPoolBalance: 250_000,
     minPlayers: 2,
     maxPlayers: 4,
+    voiceChatGlobalEnabled: true,
+    gameRules: buildDefaultCentralGameRules(),
     updatedBy: null,
     updatedAt: null,
   };
@@ -1618,9 +1710,24 @@ function createInitialStore(): PersistedStore {
     userFollows: {},
     profileMediaData: {},
     gameProfiles: {},
+    quizQuestions: buildDefaultQuizQuestions(),
+    gameTournaments: [],
+    gameAnnouncements: [],
+    gameSuspiciousLogs: [],
+    gameCrashLogs: [],
+    gameAssetConfig: {
+      disabledKartTracks: [],
+      disabledFishingLocations: [],
+      disabledBoardThemes: [],
+      updatedBy: null,
+      updatedAt: null,
+    },
     weeklyGameLeaderboard: {},
     appConfig: {
       welcomeBackInactivityDays: 7,
+      maintenanceMode: false,
+      maintenanceMessage: '',
+      featureFlags: { ...DEFAULT_APP_FEATURE_FLAGS },
     },
   };
 }
@@ -1653,6 +1760,43 @@ const CHARM_BATCH_THRESHOLDS: { level: number; minCharm: number; tier: CharmTier
   { level: 24, minCharm: 3_000_000_000, tier: 'LEGENDARY' },
   { level: 25, minCharm: 4_500_000_000, tier: 'LEGENDARY' },
 ];
+
+export function isRealHumanUserRecord(u: Partial<RivoUserRecord> | null | undefined): boolean {
+  if (!u || typeof u !== 'object') return false;
+  if ((u as unknown as { isBot?: boolean }).isBot === true) return false;
+  const uid = String(u.uid || '').trim().toLowerCase();
+  const email = String(u.email || '').trim().toLowerCase();
+  const rivoId = String(u.rivoId || '').trim().toUpperCase();
+  const username = String(u.username || '').trim();
+
+  if (!uid) return false;
+  if (
+    uid.startsWith('bot_') ||
+    uid.startsWith('ai_') ||
+    uid.startsWith('test_bot_') ||
+    uid.startsWith('qa_sim_') ||
+    uid.startsWith('qa_bubble_') ||
+    uid.startsWith('qa_vip4_') ||
+    uid.startsWith('qa_vip5_') ||
+    uid.startsWith('qa_event_winner_') ||
+    uid.startsWith('uid_badge_')
+  ) {
+    return false;
+  }
+  if (
+    email.endsWith('@rivo.test') ||
+    email.endsWith('@qa.test') ||
+    email.endsWith('@rivo.bot') ||
+    email.endsWith('@bot.local') ||
+    email.endsWith('@example.com')
+  ) {
+    return false;
+  }
+  if (/^practice bot\b/i.test(username) && rivoId.startsWith('BOT')) {
+    return false;
+  }
+  return true;
+}
 
 let store: PersistedStore = loadStore();
 
@@ -1837,10 +1981,62 @@ function loadStore(): PersistedStore {
             ? {
                 ...buildDefaultGameConfig(),
                 ...parsed.gameConfig,
+                entryModes: parsed.gameConfig.entryModes.map((m: any, idx: number) => ({
+                  ...m,
+                  id:
+                    typeof m.id === 'string' && m.id.trim()
+                      ? m.id.trim()
+                      : m.entryFeeCoins === 0
+                        ? 'mode_free'
+                        : `mode_${m.entryFeeCoins ?? idx}`,
+                })),
+                gameRules: (() => {
+                  const merged = {
+                    ...buildDefaultCentralGameRules(),
+                    ...(parsed.gameConfig.gameRules || {}),
+                  };
+                  if (
+                    merged.space_traitor &&
+                    merged.space_traitor.minPlayers === 6 &&
+                    !parsed.gameConfig.updatedBy
+                  ) {
+                    merged.space_traitor = { ...merged.space_traitor, minPlayers: 4 };
+                  }
+                  return merged;
+                })(),
                 minPlayers: 2,
                 maxPlayers: 4,
               }
             : buildDefaultGameConfig(),
+        quizQuestions:
+          Array.isArray(parsed.quizQuestions) && parsed.quizQuestions.length > 0
+            ? parsed.quizQuestions
+            : buildDefaultQuizQuestions(),
+        gameTournaments: Array.isArray(parsed.gameTournaments) ? parsed.gameTournaments : [],
+        gameAnnouncements: Array.isArray(parsed.gameAnnouncements) ? parsed.gameAnnouncements : [],
+        gameSuspiciousLogs: Array.isArray(parsed.gameSuspiciousLogs) ? parsed.gameSuspiciousLogs : [],
+        gameCrashLogs: Array.isArray(parsed.gameCrashLogs) ? parsed.gameCrashLogs : [],
+        gameAssetConfig: parsed.gameAssetConfig && typeof parsed.gameAssetConfig === 'object'
+          ? {
+              disabledKartTracks: Array.isArray(parsed.gameAssetConfig.disabledKartTracks)
+                ? parsed.gameAssetConfig.disabledKartTracks
+                : [],
+              disabledFishingLocations: Array.isArray(parsed.gameAssetConfig.disabledFishingLocations)
+                ? parsed.gameAssetConfig.disabledFishingLocations
+                : [],
+              disabledBoardThemes: Array.isArray(parsed.gameAssetConfig.disabledBoardThemes)
+                ? parsed.gameAssetConfig.disabledBoardThemes
+                : [],
+              updatedBy: parsed.gameAssetConfig.updatedBy ?? null,
+              updatedAt: parsed.gameAssetConfig.updatedAt ?? null,
+            }
+          : {
+              disabledKartTracks: [],
+              disabledFishingLocations: [],
+              disabledBoardThemes: [],
+              updatedBy: null,
+              updatedAt: null,
+            },
         families: Array.isArray(parsed.families) ? parsed.families : [],
         familyLeaveCooldownUntilMs:
           parsed.familyLeaveCooldownUntilMs && typeof parsed.familyLeaveCooldownUntilMs === 'object'
@@ -1870,6 +2066,46 @@ function loadStore(): PersistedStore {
             parsed.appConfig.welcomeBackInactivityDays >= 1
               ? Math.floor(parsed.appConfig.welcomeBackInactivityDays)
               : 7,
+          maintenanceMode: Boolean(parsed.appConfig?.maintenanceMode),
+          maintenanceMessage:
+            typeof parsed.appConfig?.maintenanceMessage === 'string'
+              ? parsed.appConfig.maintenanceMessage.slice(0, 240)
+              : '',
+          featureFlags: {
+            ...DEFAULT_APP_FEATURE_FLAGS,
+            ...(parsed.appConfig?.featureFlags && typeof parsed.appConfig.featureFlags === 'object'
+              ? {
+                  voiceRoomsEnabled:
+                    typeof parsed.appConfig.featureFlags.voiceRoomsEnabled === 'boolean'
+                      ? parsed.appConfig.featureFlags.voiceRoomsEnabled
+                      : true,
+                  gamesEnabled:
+                    typeof parsed.appConfig.featureFlags.gamesEnabled === 'boolean'
+                      ? parsed.appConfig.featureFlags.gamesEnabled
+                      : true,
+                  communityGiftsEnabled:
+                    typeof parsed.appConfig.featureFlags.communityGiftsEnabled === 'boolean'
+                      ? parsed.appConfig.featureFlags.communityGiftsEnabled
+                      : true,
+                  familiesEnabled:
+                    typeof parsed.appConfig.featureFlags.familiesEnabled === 'boolean'
+                      ? parsed.appConfig.featureFlags.familiesEnabled
+                      : true,
+                  marriageEnabled:
+                    typeof parsed.appConfig.featureFlags.marriageEnabled === 'boolean'
+                      ? parsed.appConfig.featureFlags.marriageEnabled
+                      : true,
+                  dailyRewardsEnabled:
+                    typeof parsed.appConfig.featureFlags.dailyRewardsEnabled === 'boolean'
+                      ? parsed.appConfig.featureFlags.dailyRewardsEnabled
+                      : true,
+                  newRegistrationsEnabled:
+                    typeof parsed.appConfig.featureFlags.newRegistrationsEnabled === 'boolean'
+                      ? parsed.appConfig.featureFlags.newRegistrationsEnabled
+                      : true,
+                }
+              : {}),
+          },
         },
       };
       // Enforce strictly the 25 real-artwork PNG rings and run one-time refund & couple safety migration
@@ -1939,6 +2175,14 @@ function loadStore(): PersistedStore {
         }
       }
       loaded.gifts.sort((a, b) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999) || a.price - b.price);
+      // Remove any residual bot / synthetic user accounts so only genuine registered users remain
+      for (const [uid, candidate] of Object.entries(loaded.users)) {
+        if (!isRealHumanUserRecord(candidate)) {
+          delete loaded.users[uid];
+          delete loaded.wallets[uid];
+          if (loaded.adminRoles) delete loaded.adminRoles[uid];
+        }
+      }
       // Normalize pre-existing users with public profile fields, VIP 1 baseline, & privacy defaults
       for (const user of Object.values(loaded.users)) {
         if (typeof user.coverImageUrl !== 'string' || !user.coverImageUrl) {
@@ -2330,6 +2574,16 @@ function loadStore(): PersistedStore {
       if (!loaded.profileMediaData || typeof loaded.profileMediaData !== 'object') {
         loaded.profileMediaData = {};
       }
+      // Clean out any synthetic QA/bot profiles accidentally persisted into user directory
+      let removedSyntheticUsers = false;
+      for (const uid of Object.keys(loaded.users)) {
+        const u = loaded.users[uid];
+        if (!isRealHumanUserRecord(u)) {
+          delete loaded.users[uid];
+          delete loaded.wallets[uid];
+          removedSyntheticUsers = true;
+        }
+      }
       if (
         ringMigrationResult.ran ||
         ringMigrationResult.catalogChanged ||
@@ -2337,7 +2591,8 @@ function loadStore(): PersistedStore {
         tagRemovalMigrationResult.catalogChanged ||
         levelPointsMigrationResult.ran ||
         guardBackfilled ||
-        bffBackfilled
+        bffBackfilled ||
+        removedSyntheticUsers
       ) {
         try {
           saveStore(loaded);
@@ -2367,15 +2622,64 @@ function loadStore(): PersistedStore {
 
 function saveStore(current: PersistedStore = store) {
   remoteStoreDirty = true;
+  pendingLocalDirty = false;
+  if (deferredSaveTimer) {
+    clearTimeout(deferredSaveTimer);
+    deferredSaveTimer = null;
+    deferredSaveDeadlineMs = 0;
+  }
+  const startNs = Number(process.hrtime.bigint());
   try {
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
+    if (!dataDirEnsured) {
+      if (!fs.existsSync(DATA_DIR)) {
+        fs.mkdirSync(DATA_DIR, { recursive: true });
+      }
+      dataDirEnsured = true;
     }
+    const serialized = JSON.stringify(current);
     const tmpPath = `${STORE_PATH}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-    fs.writeFileSync(tmpPath, JSON.stringify(current, null, 2), 'utf8');
+    fs.writeFileSync(tmpPath, serialized, 'utf8');
     fs.renameSync(tmpPath, STORE_PATH);
+    const elapsedMs = (Number(process.hrtime.bigint()) - startNs) / 1_000_000;
+    recordStoreWrite(elapsedMs, Buffer.byteLength(serialized, 'utf8'));
   } catch (err) {
+    dataDirEnsured = false;
     console.warn('[RIVO STORE] Failed to persist local store file:', err);
+  }
+}
+
+export function flushPendingStoreSave(): void {
+  if (pendingLocalDirty) {
+    saveStore(store);
+  }
+}
+
+/**
+ * Coalesces high-frequency non-financial store updates (e.g. room presence, view counters,
+ * background maintenance ticks) so rapid bursts perform a single atomic disk write.
+ * Critical wallet, gift, payment, order, and session mutations MUST call persistStore().
+ */
+export function persistStoreDeferred(debounceMs = 250, maxWaitMs = 1000): void {
+  remoteStoreDirty = true;
+  pendingLocalDirty = true;
+  const now = Date.now();
+  if (!deferredSaveDeadlineMs) {
+    deferredSaveDeadlineMs = now + maxWaitMs;
+  }
+  const remaining = Math.max(0, deferredSaveDeadlineMs - now);
+  const waitMs = Math.min(debounceMs, remaining);
+  if (deferredSaveTimer) {
+    clearTimeout(deferredSaveTimer);
+  }
+  deferredSaveTimer = setTimeout(() => {
+    deferredSaveTimer = null;
+    deferredSaveDeadlineMs = 0;
+    if (pendingLocalDirty) {
+      saveStore(store);
+    }
+  }, waitMs);
+  if (typeof deferredSaveTimer.unref === 'function') {
+    deferredSaveTimer.unref();
   }
 }
 
@@ -2631,6 +2935,7 @@ export function getEffectiveChatBubbleId(
 export function expireElapsedVipSubscriptions(nowMs: number = Date.now()): number {
   let expiredCount = 0;
   for (const user of Object.values(store.users)) {
+    if (!isRealHumanUserRecord(user)) continue;
     const prev = user.vipSubscriptionStatus;
     const next = syncUserVipSubscriptionStatus(user, nowMs);
     if (prev !== 'EXPIRED' && next === 'EXPIRED') {
@@ -2980,7 +3285,7 @@ export function getAdminRoleForUser(
     return store.adminRoles[uid];
   }
   if (emailVerified && tokenClaimRole === 'admin') {
-    return 'MODERATOR';
+    return 'ADMIN';
   }
   return null;
 }
@@ -3286,6 +3591,20 @@ export function appendAuditLog(entry: Omit<AdminAuditLog, 'id' | 'createdAt'>): 
     store.auditLogs = store.auditLogs.slice(0, 2000);
   }
   saveStore();
+  if (isPostgresConnected()) {
+    void appendAuditLogPg({
+      id: log.id,
+      actorUid: log.actorUid,
+      actorRole: log.actorRole,
+      action: log.action,
+      targetType: log.targetType,
+      targetId: log.targetId,
+      data: log.details || {},
+      createdAt: log.createdAt,
+    }).catch(() => {
+      // Never break local audit logging on transient PG write-through error
+    });
+  }
   return log;
 }
 
@@ -3301,6 +3620,249 @@ export function getWallet(uid: string): WalletRecord {
     saveStore();
   }
   return store.wallets[uid];
+}
+
+export function getWalletBalanceReadOnly(uid: string): number {
+  return store.wallets[uid]?.balance ?? 0;
+}
+
+// ============================================================================
+// POSTGRESQL PERSISTENCE LAYER (ATOMIC WALLET, IDEMPOTENCY, UTR & HEALTH)
+// ============================================================================
+
+export async function initStorePersistenceLayer(): Promise<PostgresHealthReport> {
+  return initPostgresIfConfigured();
+}
+
+export async function closeStorePersistenceLayer(): Promise<void> {
+  try {
+    flushPendingStoreSave();
+  } catch {
+    // ignore
+  }
+  await closePostgresPool();
+}
+
+export async function getDatabaseHealthReport(): Promise<PostgresHealthReport> {
+  return checkPostgresHealth();
+}
+
+export async function getDatabaseMigrationVerification(): Promise<MigrationVerificationReport> {
+  return getMigrationVerificationPg();
+}
+
+/**
+ * Atomic, non-negative, idempotent wallet mutation.
+ * - When PostgreSQL is connected: executes `rivo_apply_wallet_delta` (row-locked FOR UPDATE)
+ *   and synchronizes the authoritative balance into the in-memory store cache.
+ * - When PostgreSQL is NOT configured: falls back to mutex-serialized in-memory store update
+ *   with strict non-negative balance check and idempotency protection.
+ */
+export async function applyAtomicWalletDelta(params: {
+  uid: string;
+  delta: number;
+  entryType: string;
+  walletTxType?: WalletTransaction['type'];
+  ledgerType?: CoinLedgerEntryType;
+  idempotencyKey?: string | null;
+  referenceId?: string | null;
+  description?: string;
+}): Promise<AtomicWalletDeltaResult & { backend: 'postgres' | 'local-json' }> {
+  const uid = String(params.uid || '').trim();
+  const delta = Math.trunc(Number(params.delta));
+  if (!uid) throw new Error('Wallet UID is required.');
+  if (!Number.isFinite(delta)) throw new Error('Wallet delta must be a finite integer.');
+
+  if (isPostgresConnected()) {
+    const pgResult = await applyWalletDeltaPg({
+      uid,
+      delta,
+      entryType: params.entryType,
+      idempotencyKey: params.idempotencyKey,
+      referenceId: params.referenceId,
+      description: params.description,
+    });
+    const w = getWallet(uid);
+    w.balance = pgResult.balanceAfter;
+    w.updatedAt = new Date().toISOString();
+    if (pgResult.applied) {
+      if (delta > 0 && (params.entryType === 'RECHARGE' || params.entryType === 'TOPUP' || params.entryType === 'ORDER_APPROVED')) {
+        w.totalRecharged = Math.max(0, (w.totalRecharged || 0) + delta);
+      } else if (delta < 0) {
+        w.totalSpent = Math.max(0, (w.totalSpent || 0) + Math.abs(delta));
+      }
+      if (params.idempotencyKey) {
+        store.usedIdempotencyKeys[params.idempotencyKey] = {
+          resultId: pgResult.ledgerId,
+          createdAt: w.updatedAt,
+        };
+      }
+    }
+    return { ...pgResult, backend: 'postgres' };
+  }
+
+  return withStoreLock(() => {
+    const nowIso = new Date().toISOString();
+    const idemKey = params.idempotencyKey ? String(params.idempotencyKey).trim() : '';
+    const w = getWallet(uid);
+    if (idemKey && store.usedIdempotencyKeys[idemKey]) {
+      return {
+        applied: false,
+        balanceBefore: w.balance,
+        balanceAfter: w.balance,
+        ledgerId: store.usedIdempotencyKeys[idemKey].resultId,
+        backend: 'local-json' as const,
+      };
+    }
+    const before = w.balance;
+    const after = before + delta;
+    if (after < 0) {
+      throw new Error(`INSUFFICIENT_BALANCE: uid=${uid} current=${before} delta=${delta}`);
+    }
+    w.balance = after;
+    w.updatedAt = nowIso;
+    if (delta > 0 && (params.entryType === 'RECHARGE' || params.entryType === 'TOPUP' || params.entryType === 'ORDER_APPROVED')) {
+      w.totalRecharged = Math.max(0, (w.totalRecharged || 0) + delta);
+    } else if (delta < 0) {
+      w.totalSpent = Math.max(0, (w.totalSpent || 0) + Math.abs(delta));
+    }
+
+    const ledgerEntry = appendCoinLedger({
+      userId: uid,
+      amount: delta,
+      balanceAfter: after,
+      type: params.ledgerType || 'ADMIN_ADJUSTMENT',
+      source: params.entryType,
+      reference: params.referenceId || params.entryType,
+      description: params.description,
+      time: nowIso,
+    });
+    if (params.walletTxType) {
+      store.walletTransactions.unshift({
+        id: `wtx_${crypto.randomBytes(6).toString('hex')}`,
+        uid,
+        type: params.walletTxType,
+        amount: delta,
+        balanceBefore: before,
+        balanceAfter: after,
+        idempotencyKey: idemKey || `${params.entryType}:${ledgerEntry.id}`,
+        referenceId: params.referenceId || params.entryType,
+        description: params.description || params.entryType,
+        createdAt: nowIso,
+      });
+    }
+    if (idemKey) {
+      store.usedIdempotencyKeys[idemKey] = {
+        resultId: ledgerEntry.id,
+        createdAt: nowIso,
+      };
+    }
+    saveStore();
+    return {
+      applied: true,
+      balanceBefore: before,
+      balanceAfter: after,
+      ledgerId: ledgerEntry.id,
+      backend: 'local-json' as const,
+    };
+  });
+}
+
+export async function claimIdempotencyKey(
+  idemKey: string,
+  resultId: string
+): Promise<{ claimed: boolean; resultId: string; backend: 'postgres' | 'local-json' }> {
+  const key = String(idemKey || '').trim();
+  const resId = String(resultId || '').trim();
+  if (isPostgresConnected()) {
+    const res = await claimIdempotencyKeyPg(key, resId);
+    if (res.claimed) {
+      store.usedIdempotencyKeys[key] = { resultId: res.resultId, createdAt: new Date().toISOString() };
+    }
+    return { ...res, backend: 'postgres' };
+  }
+  return withStoreLock(() => {
+    const existing = store.usedIdempotencyKeys[key];
+    if (existing) {
+      return { claimed: false, resultId: existing.resultId, backend: 'local-json' as const };
+    }
+    store.usedIdempotencyKeys[key] = { resultId: resId, createdAt: new Date().toISOString() };
+    saveStore();
+    return { claimed: true, resultId: resId, backend: 'local-json' as const };
+  });
+}
+
+export async function hasIdempotencyKey(idemKey: string): Promise<string | null> {
+  const key = String(idemKey || '').trim();
+  if (!key) return null;
+  if (isPostgresConnected()) {
+    return hasIdempotencyKeyPg(key);
+  }
+  return store.usedIdempotencyKeys[key]?.resultId ?? null;
+}
+
+export async function releaseIdempotencyKey(idemKey: string): Promise<void> {
+  const key = String(idemKey || '').trim();
+  if (!key) return;
+  if (isPostgresConnected()) {
+    await releaseIdempotencyKeyPg(key);
+  }
+  if (store.usedIdempotencyKeys[key]) {
+    delete store.usedIdempotencyKeys[key];
+    saveStore();
+  }
+}
+
+export async function claimUtr(
+  rawUtr: string,
+  paymentRequestId: string
+): Promise<{ claimed: boolean; paymentRequestId: string; backend: 'postgres' | 'local-json' }> {
+  const normalizedUtr = String(rawUtr || '').trim().toUpperCase();
+  const reqId = String(paymentRequestId || '').trim();
+  if (!normalizedUtr) throw new Error('UTR is required.');
+  if (isPostgresConnected()) {
+    const res = await claimUtrPg(normalizedUtr, reqId);
+    if (res.claimed) {
+      store.usedUtrs[normalizedUtr] = res.paymentRequestId;
+    }
+    return { ...res, backend: 'postgres' };
+  }
+  return withStoreLock(() => {
+    const existing = store.usedUtrs[normalizedUtr];
+    if (existing) {
+      return { claimed: false, paymentRequestId: existing, backend: 'local-json' as const };
+    }
+    store.usedUtrs[normalizedUtr] = reqId;
+    saveStore();
+    return { claimed: true, paymentRequestId: reqId, backend: 'local-json' as const };
+  });
+}
+
+export async function hasUtr(rawUtr: string): Promise<string | null> {
+  const normalizedUtr = String(rawUtr || '').trim().toUpperCase();
+  if (!normalizedUtr) return null;
+  if (isPostgresConnected()) {
+    return hasUtrPg(normalizedUtr);
+  }
+  return store.usedUtrs[normalizedUtr] ?? null;
+}
+
+export async function releaseUtr(rawUtr: string, expectedPaymentId?: string): Promise<boolean> {
+  const normalizedUtr = String(rawUtr || '').trim().toUpperCase();
+  if (!normalizedUtr) return false;
+  let removed = false;
+  if (isPostgresConnected()) {
+    removed = await releaseUtrPg(normalizedUtr, expectedPaymentId);
+  }
+  if (
+    store.usedUtrs[normalizedUtr] &&
+    (!expectedPaymentId || store.usedUtrs[normalizedUtr] === expectedPaymentId)
+  ) {
+    delete store.usedUtrs[normalizedUtr];
+    saveStore();
+    removed = true;
+  }
+  return removed;
 }
 
 export function getActivePaymentMode(): PaymentMode {
@@ -4184,7 +4746,9 @@ export function computePeriodRankings(
   nowMs: number = Date.now(),
   maxEntries: number = 500
 ): RankingEntry[] {
-  const users = Object.values(store.users).filter((u) => u.status === 'ACTIVE');
+  const users = Object.values(store.users).filter(
+    (u) => isRealHumanUserRecord(u) && u.status === 'ACTIVE'
+  );
   const activeUidSet = new Set(users.map((u) => u.uid));
   const bounds = getIstPeriodBoundsMs(period, nowMs);
   const formatCharmLabel = (tier: CharmTier) =>
@@ -4790,49 +5354,91 @@ function grantRewardPackageItem(params: {
 // ============================================================================
 // SERVER-AUTHORITATIVE 7-DAY DAILY LOGIN REWARDS (IST 00:00 RESET)
 // ============================================================================
+function parseIstDateKeyStartMs(dateKey: string | null | undefined): number | null {
+  if (!dateKey || !/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return null;
+  const parsed = Date.parse(`${dateKey}T00:00:00+05:30`);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 export function getDailyLoginStatus(uid: string, nowMs: number = Date.now()): DailyLoginStatusPayload {
   const user = store.users[uid];
   const todayIst = getIstDateKey(nowMs);
-  const yesterdayIst = getPreviousIstDateKey(nowMs);
-  const nextResetAtIstMs = getIstDayStartMs(nowMs) + DAY_MS;
+  const todayStartIstMs = getIstDayStartMs(nowMs);
+  const nextResetAtIstMs = todayStartIstMs + DAY_MS;
   const msUntilReset = getMsUntilNextIstMidnight(nowMs);
   const wallet = getWallet(uid);
 
   const state = user?.dailyLogin;
   const lastClaim = state?.lastClaimDateIst || null;
+  const rawClaimedDays = Array.isArray(state?.claimedDays)
+    ? Array.from(new Set(state!.claimedDays.filter((d) => Number.isInteger(d) && d >= 1 && d <= 7))).sort(
+        (a, b) => a - b
+      )
+    : [];
 
+  let cycleStartDateIst = state?.cycleStartDateIst || todayIst;
   let streakDay = 1;
   let claimedDays: number[] = [];
+  let skippedDays: number[] = [];
   let alreadyClaimedToday = false;
   let streakResetNotice = false;
 
-  if (lastClaim === todayIst) {
-    alreadyClaimedToday = true;
-    streakDay = Math.min(7, Math.max(1, state?.streakDay || 1));
-    claimedDays = Array.isArray(state?.claimedDays) ? [...state!.claimedDays] : [streakDay];
-  } else if (lastClaim === yesterdayIst) {
-    const prevDay = Math.min(7, Math.max(1, state?.streakDay || 1));
-    if (prevDay >= 7) {
-      // Completed full 7-day cycle -> start fresh cycle at Day 1
+  if (lastClaim) {
+    const prevStreakDay = Math.min(7, Math.max(1, Number(state?.streakDay || 1)));
+    const lastClaimStartMs = parseIstDateKeyStartMs(lastClaim);
+    const explicitCycleStartMs = parseIstDateKeyStartMs(state?.cycleStartDateIst);
+    const derivedCycleStartMs =
+      explicitCycleStartMs !== null
+        ? explicitCycleStartMs
+        : lastClaimStartMs !== null
+          ? lastClaimStartMs - (prevStreakDay - 1) * DAY_MS
+          : todayStartIstMs;
+
+    cycleStartDateIst = getIstDateKey(derivedCycleStartMs);
+    const daysElapsed = Math.floor((todayStartIstMs - derivedCycleStartMs) / DAY_MS);
+
+    if (lastClaim === todayIst) {
+      alreadyClaimedToday = true;
+      streakDay = Math.min(7, Math.max(1, prevStreakDay));
+      claimedDays = rawClaimedDays.length > 0 ? rawClaimedDays : [streakDay];
+      skippedDays = [];
+      for (let d = 1; d < streakDay; d++) {
+        if (!claimedDays.includes(d)) skippedDays.push(d);
+      }
+    } else if (daysElapsed < 0 || daysElapsed >= 7 || prevStreakDay >= 7) {
+      // Completed 7-day schedule (or invalid future date) -> start fresh 7-day cycle at Day 1
+      cycleStartDateIst = todayIst;
       streakDay = 1;
       claimedDays = [];
+      skippedDays = [];
+      streakResetNotice = false;
     } else {
-      streakDay = prevDay + 1;
-      claimedDays = Array.isArray(state?.claimedDays) ? [...state!.claimedDays] : [];
+      // Schedule advances monotonically by IST calendar days since cycleStartDateIst.
+      // Missed intermediate days are marked Skipped and never auto-granted or backfilled.
+      streakDay = Math.min(7, Math.max(1, daysElapsed + 1));
+      claimedDays = rawClaimedDays.filter((d) => d < streakDay);
+      skippedDays = [];
+      for (let d = 1; d < streakDay; d++) {
+        if (!claimedDays.includes(d)) {
+          skippedDays.push(d);
+        }
+      }
+      streakResetNotice = skippedDays.length > 0;
     }
   } else {
-    // Never claimed or missed at least one IST day -> reset to Day 1
-    if (lastClaim && lastClaim !== todayIst && lastClaim !== yesterdayIst) {
-      streakResetNotice = true;
-    }
+    cycleStartDateIst = todayIst;
     streakDay = 1;
     claimedDays = [];
+    skippedDays = [];
+    streakResetNotice = false;
   }
 
   return {
     istDateKey: todayIst,
+    cycleStartDateIst,
     streakDay,
     claimedDays,
+    skippedDays,
     canClaimToday: !alreadyClaimedToday,
     alreadyClaimedToday,
     streakResetNotice,
@@ -4986,11 +5592,14 @@ export function claimDailyLoginReward(
   const nextClaimedDays = Array.from(new Set([...currentStatus.claimedDays, day])).sort(
     (a, b) => a - b
   );
+  const nextSkippedDays = currentStatus.skippedDays.filter((d) => !nextClaimedDays.includes(d));
   const prevHistory = Array.isArray(user.dailyLogin?.history) ? user.dailyLogin!.history : [];
   user.dailyLogin = {
     streakDay: day,
+    cycleStartDateIst: currentStatus.cycleStartDateIst || currentStatus.istDateKey,
     lastClaimDateIst: currentStatus.istDateKey,
     claimedDays: nextClaimedDays,
+    skippedDays: nextSkippedDays,
     history: [
       {
         dateIst: currentStatus.istDateKey,
@@ -5436,7 +6045,10 @@ export function redeemUserReferralCode(
   }
 
   const inviter = Object.values(store.users).find(
-    (candidate) => candidate.status === 'ACTIVE' && ensureUserReferralCode(candidate) === normalized
+    (candidate) =>
+      isRealHumanUserRecord(candidate) &&
+      candidate.status === 'ACTIVE' &&
+      ensureUserReferralCode(candidate) === normalized
   );
   if (!inviter || inviter.uid === uid) {
     throw new Error('Invite code not found. Check the code and try again.');
@@ -5604,4 +6216,60 @@ export function deleteProfileMediaBackup(assetId: string | null | undefined): vo
   }
 }
 
+export interface SystemLogEntry {
+  id: string;
+  level: 'INFO' | 'WARN' | 'ERROR';
+  category: 'SYSTEM' | 'VOICE' | 'PAYMENT' | 'AUTH' | 'ADMIN' | 'ROOM' | 'GAME';
+  message: string;
+  detail?: string;
+  createdAt: string;
+}
+
+const SYSTEM_LOG_BUFFER: SystemLogEntry[] = [
+  {
+    id: `syslog_boot_${Date.now()}`,
+    level: 'INFO',
+    category: 'SYSTEM',
+    message: 'RIVO server runtime initialized',
+    createdAt: new Date().toISOString(),
+  },
+];
+
+export function pushSystemLog(params: {
+  level?: SystemLogEntry['level'];
+  category?: SystemLogEntry['category'];
+  message: string;
+  detail?: string;
+}): SystemLogEntry {
+  const entry: SystemLogEntry = {
+    id: `syslog_${crypto.randomBytes(5).toString('hex')}`,
+    level: params.level || 'INFO',
+    category: params.category || 'SYSTEM',
+    message: String(params.message || '').slice(0, 240),
+    ...(params.detail ? { detail: String(params.detail).slice(0, 400) } : {}),
+    createdAt: new Date().toISOString(),
+  };
+  SYSTEM_LOG_BUFFER.unshift(entry);
+  if (SYSTEM_LOG_BUFFER.length > 250) {
+    SYSTEM_LOG_BUFFER.length = 250;
+  }
+  return entry;
+}
+
+export function getSystemLogs(limit = 150): SystemLogEntry[] {
+  return SYSTEM_LOG_BUFFER.slice(0, Math.max(1, Math.min(250, limit)));
+}
+
+export function getNormalizedAppSettings() {
+  const cfg = store.appConfig || { welcomeBackInactivityDays: 7 };
+  return {
+    welcomeBackInactivityDays: Math.max(1, Number(cfg.welcomeBackInactivityDays) || 7),
+    maintenanceMode: Boolean(cfg.maintenanceMode),
+    maintenanceMessage: String(cfg.maintenanceMessage || '').trim(),
+    featureFlags: {
+      ...DEFAULT_APP_FEATURE_FLAGS,
+      ...(cfg.featureFlags || {}),
+    },
+  };
+}
 

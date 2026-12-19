@@ -14,6 +14,26 @@ import {
   type UserActiveSessionRecord,
 } from './store.ts';
 import { isServerlessRuntime } from './runtimePaths.ts';
+import {
+  deleteUserSessionPg,
+  getUserSessionPg,
+  isPostgresConnected,
+  upsertUserSessionPg,
+} from './postgresRepo.ts';
+
+function syncSessionUpsertToPg(record: UserActiveSessionRecord): void {
+  if (!isPostgresConnected()) return;
+  void upsertUserSessionPg(record).catch(() => {
+    // Keep local session active if transient PG write-through error occurs
+  });
+}
+
+function syncSessionDeleteToPg(uid: string, expectedSessionId?: string | null): void {
+  if (!isPostgresConnected()) return;
+  void deleteUserSessionPg(uid, expectedSessionId).catch(() => {
+    // ignore transient PG delete failure
+  });
+}
 
 const EPHEMERAL_SESSION_SECRET = crypto.randomBytes(32).toString('hex');
 
@@ -318,6 +338,7 @@ export function registerUserSession(params: {
     existing.lastActiveAtMs = nowMs;
     existing.updatedAt = nowIso;
     persistStore();
+    syncSessionUpsertToPg(existing);
     return {
       session: existing,
       signedDeviceToken,
@@ -389,6 +410,7 @@ export function registerUserSession(params: {
       },
     });
     persistStore();
+    syncSessionUpsertToPg(record);
 
     return {
       session: record,
@@ -431,6 +453,7 @@ export function registerUserSession(params: {
     },
   });
   persistStore();
+  syncSessionUpsertToPg(record);
 
   return {
     session: record,
@@ -489,6 +512,7 @@ export function validateActiveSession(params: {
   if (nowMs - record.lastActiveAtMs > AUTH_SESSION_CONFIG.sessionInactivityTtlMs) {
     delete sessions[params.uid];
     persistStore();
+    syncSessionDeleteToPg(params.uid);
     return {
       ok: false,
       code: 'SESSION_EXPIRED',
@@ -523,6 +547,7 @@ export function validateActiveSession(params: {
     record.updatedAt = new Date(nowMs).toISOString();
     lastSessionPersistAt.set(params.uid, nowMs);
     persistStore();
+    syncSessionUpsertToPg(record);
   }
 
   return { ok: true, session: record };
@@ -596,6 +621,7 @@ export function rotateSessionSignOutOthers(params: {
     },
   });
   persistStore();
+  syncSessionUpsertToPg(record);
 
   return {
     session: record,
@@ -630,6 +656,7 @@ export function clearUserSessionOnLogout(params: {
     details: { device: prevDevice },
   });
   persistStore();
+  syncSessionDeleteToPg(params.uid, params.sessionId);
   return true;
 }
 
@@ -648,4 +675,113 @@ export function getCurrentSessionSummary(uid: string) {
     loginPolicy: AUTH_SESSION_CONFIG.loginPolicy,
     inactivityTimeoutDays: Math.round(AUTH_SESSION_CONFIG.sessionInactivityTtlMs / 86_400_000),
   };
+}
+
+/**
+ * Authoritative async session helpers that persist and read directly from PostgreSQL
+ * `rivo_user_sessions` when connected (required for multi-instance Render deployments).
+ */
+export async function validateActiveSessionAsync(params: {
+  uid: string;
+  sessionId?: string | null;
+  tokenIatSec?: number;
+  nowMs?: number;
+}): Promise<
+  | { ok: true; session: UserActiveSessionRecord; backend: 'postgres' | 'local-json' }
+  | { ok: false; code: 'SESSION_REPLACED' | 'SESSION_EXPIRED' | 'SESSION_REQUIRED'; message: string; backend: 'postgres' | 'local-json' }
+> {
+  if (!isPostgresConnected()) {
+    const localRes = validateActiveSession(params);
+    return { ...localRes, backend: 'local-json' };
+  }
+  const nowMs = typeof params.nowMs === 'number' ? params.nowMs : Date.now();
+  const record = await getUserSessionPg(params.uid);
+  if (!record) {
+    return {
+      ok: false,
+      code: 'SESSION_REQUIRED',
+      message: 'Please sign in again to continue.',
+      backend: 'postgres',
+    };
+  }
+  if (nowMs - record.lastActiveAtMs > AUTH_SESSION_CONFIG.sessionInactivityTtlMs) {
+    await deleteUserSessionPg(params.uid, record.activeSessionId);
+    delete ensureSessionsMap()[params.uid];
+    return {
+      ok: false,
+      code: 'SESSION_EXPIRED',
+      message: SESSION_EXPIRED_MESSAGE,
+      backend: 'postgres',
+    };
+  }
+  const providedSessionId = typeof params.sessionId === 'string' ? params.sessionId.trim() : '';
+  if (!providedSessionId || providedSessionId !== record.activeSessionId) {
+    return {
+      ok: false,
+      code: 'SESSION_REPLACED',
+      message: SESSION_REPLACED_MESSAGE,
+      backend: 'postgres',
+    };
+  }
+  if (
+    typeof params.tokenIatSec === 'number' &&
+    record.revokedBeforeTokenIatSec > 0 &&
+    params.tokenIatSec < record.revokedBeforeTokenIatSec
+  ) {
+    return {
+      ok: false,
+      code: 'SESSION_REPLACED',
+      message: SESSION_REPLACED_MESSAGE,
+      backend: 'postgres',
+    };
+  }
+  record.lastActiveAtMs = nowMs;
+  const sessions = ensureSessionsMap();
+  sessions[params.uid] = record;
+  const lastSaved = lastSessionPersistAt.get(params.uid) || 0;
+  if (nowMs - lastSaved >= 60_000) {
+    record.updatedAt = new Date(nowMs).toISOString();
+    lastSessionPersistAt.set(params.uid, nowMs);
+    await upsertUserSessionPg(record);
+  }
+  return { ok: true, session: record, backend: 'postgres' };
+}
+
+export async function registerUserSessionAsync(
+  params: Parameters<typeof registerUserSession>[0]
+): Promise<RegisterSessionResult & { backend: 'postgres' | 'local-json' }> {
+  if (isPostgresConnected()) {
+    const existingPg = await getUserSessionPg(params.uid);
+    if (existingPg) {
+      ensureSessionsMap()[params.uid] = existingPg;
+    }
+  }
+  const res = registerUserSession(params);
+  if (isPostgresConnected()) {
+    await upsertUserSessionPg(res.session);
+    return { ...res, backend: 'postgres' };
+  }
+  return { ...res, backend: 'local-json' };
+}
+
+export async function rotateSessionSignOutOthersAsync(
+  params: Parameters<typeof rotateSessionSignOutOthers>[0]
+): Promise<ReturnType<typeof rotateSessionSignOutOthers> & { backend: 'postgres' | 'local-json' }> {
+  const res = rotateSessionSignOutOthers(params);
+  if (isPostgresConnected()) {
+    await upsertUserSessionPg(res.session);
+    return { ...res, backend: 'postgres' };
+  }
+  return { ...res, backend: 'local-json' };
+}
+
+export async function clearUserSessionOnLogoutAsync(
+  params: Parameters<typeof clearUserSessionOnLogout>[0]
+): Promise<{ cleared: boolean; backend: 'postgres' | 'local-json' }> {
+  if (isPostgresConnected()) {
+    const pgDeleted = await deleteUserSessionPg(params.uid, params.sessionId);
+    const localCleared = clearUserSessionOnLogout(params);
+    return { cleared: pgDeleted || localCleared, backend: 'postgres' };
+  }
+  return { cleared: clearUserSessionOnLogout(params), backend: 'local-json' };
 }

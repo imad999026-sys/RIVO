@@ -17,7 +17,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { collection, getDocs, query, where } from 'firebase/firestore';
+import { collection, getDocs, limit, query, where } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { apiRequest, getAuthHeaders, resolveApiUrl } from '../lib/api';
 import { AvatarWithFrame } from './RivoBrand';
@@ -296,7 +296,7 @@ export function MomentsSystem({
     (async () => {
       try {
         const snap = await getDocs(
-          query(collection(db, 'follows'), where('followerId', '==', rivoUser.uid))
+          query(collection(db, 'follows'), where('followerId', '==', rivoUser.uid), limit(500))
         );
         if (!active) return;
         const followingUids = snap.docs

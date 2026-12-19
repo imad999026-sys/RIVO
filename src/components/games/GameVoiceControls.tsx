@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  Ban,
   Flag,
   Mic,
   MicOff,
@@ -53,6 +54,18 @@ export function GameVoiceControls({
     }
   };
 
+  const handleBlockPlayer = async (player: GameVoicePlayerRef) => {
+    setReportFeedback(null);
+    try {
+      await voice.blockPlayer(player.uid);
+      setReportFeedback(`Blocked ${player.username}. You will no longer hear or match with them.`);
+    } catch {
+      setReportFeedback('Could not block player. Try again.');
+    }
+  };
+
+  const micBlocked = Boolean(voice.voiceDisabledReason);
+
   return (
     <>
       <div className="flex items-center gap-2 shrink-0">
@@ -60,18 +73,29 @@ export function GameVoiceControls({
         <button
           type="button"
           onClick={() => void voice.toggleMic()}
-          title={!voice.isConfigured ? 'Voice is not configured' : voice.micOn ? 'Mute mic' : 'Turn mic on'}
+          disabled={micBlocked}
+          title={
+            voice.voiceDisabledReason
+              ? voice.voiceDisabledReason
+              : !voice.isConfigured
+                ? 'Voice is not configured'
+                : voice.micOn
+                  ? 'Mute mic'
+                  : 'Turn mic on'
+          }
           aria-label={voice.micOn ? 'Mute microphone' : 'Enable microphone'}
-          className={`${btnSize} rounded-lg border inline-flex items-center justify-center gap-1 text-xs font-bold transition cursor-pointer active:scale-95 ${
-            !voice.isConfigured
-              ? 'bg-slate-900/90 border-rose-400/50 text-rose-300'
-              : voice.micOn
-                ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200 shadow-[0_0_12px_rgba(16,185,129,0.35)]'
-                : 'bg-[#121D30] border-[#2C425E] text-[#CBD5E1] hover:text-white'
+          className={`${btnSize} rounded-lg border inline-flex items-center justify-center gap-1 text-xs font-bold transition cursor-pointer active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed ${
+            micBlocked
+              ? 'bg-slate-900/90 border-slate-700 text-slate-400'
+              : !voice.isConfigured
+                ? 'bg-slate-900/90 border-rose-400/50 text-rose-300'
+                : voice.micOn
+                  ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200 shadow-[0_0_12px_rgba(16,185,129,0.35)]'
+                  : 'bg-[#121D30] border-[#2C425E] text-[#CBD5E1] hover:text-white'
           }`}
         >
           {voice.micOn ? <Mic className="w-4 h-4 shrink-0" /> : <MicOff className="w-4 h-4 shrink-0" />}
-          {!compact && <span className="hidden sm:inline">{voice.micOn ? 'Mic On' : 'Mic'}</span>}
+          {!compact && <span className="hidden sm:inline">{micBlocked ? 'Off' : voice.micOn ? 'Mic On' : 'Mic'}</span>}
         </button>
 
         {/* SPEAKER button */}
@@ -187,14 +211,19 @@ export function GameVoiceControls({
 
             {/* Body */}
             <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-2">
-              {!voice.isConfigured ? (
+              {voice.voiceDisabledReason ? (
+                <div className="rounded-lg bg-amber-500/15 border border-amber-400/45 px-3 py-2 text-xs font-bold text-amber-200 flex items-center gap-2">
+                  <ShieldAlert className="w-4 h-4 shrink-0" />
+                  <span>{voice.voiceDisabledReason}</span>
+                </div>
+              ) : !voice.isConfigured ? (
                 <div className="rounded-lg bg-rose-500/15 border border-rose-400/45 px-3 py-2 text-xs font-bold text-rose-200 flex items-center gap-2">
                   <ShieldAlert className="w-4 h-4 shrink-0" />
                   <span>Voice is not configured</span>
                 </div>
               ) : (
                 <p className="text-[11px] text-[#91A1B5]">
-                  Live voice only — audio is never recorded. Tap mute to silence any player locally.
+                  Live voice only — audio is never recorded. Mute, report, or block players anytime.
                 </p>
               )}
 
@@ -280,11 +309,6 @@ export function GameVoiceControls({
                               {p.username}
                               {isMe ? ' (You)' : ''}
                             </p>
-                            {p.isBot && (
-                              <span className="px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-400/40 text-[9px] font-extrabold text-sky-200 shrink-0">
-                                {p.botLabel || 'Practice'}
-                              </span>
-                            )}
                             {p.teamId && (
                               <span className="px-1.5 py-0.5 rounded bg-[#F5C542]/15 border border-[#F5C542]/40 text-[9px] font-extrabold text-[#FFE07D] shrink-0">
                                 Team {p.teamId}
@@ -298,8 +322,8 @@ export function GameVoiceControls({
                         </div>
                       </div>
 
-                      {!isMe && !p.isBot && (
-                        <div className="flex items-center gap-2 shrink-0">
+                      {!isMe && (
+                        <div className="flex items-center gap-1.5 shrink-0">
                           <button
                             type="button"
                             onClick={() => voice.toggleMutePeer(p.uid)}
@@ -315,7 +339,7 @@ export function GameVoiceControls({
                             ) : (
                               <Volume2 className="w-3.5 h-3.5" />
                             )}
-                            <span>{isPeerMuted ? 'Unmute' : 'Mute'}</span>
+                            <span className="hidden sm:inline">{isPeerMuted ? 'Unmute' : 'Mute'}</span>
                           </button>
                           <button
                             type="button"
@@ -323,10 +347,20 @@ export function GameVoiceControls({
                               setReportingPlayer(p);
                               setReportReason(REPORT_REASONS[0]);
                             }}
+                            title={`Report ${p.username}`}
                             aria-label={`Report ${p.username}`}
                             className="w-8 h-8 rounded-lg bg-[#121D30] hover:bg-rose-500/20 border border-[#2C425E] hover:border-rose-400/50 text-[#91A1B5] hover:text-rose-200 flex items-center justify-center cursor-pointer"
                           >
                             <Flag className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleBlockPlayer(p)}
+                            title={`Block ${p.username}`}
+                            aria-label={`Block ${p.username}`}
+                            className="w-8 h-8 rounded-lg bg-[#121D30] hover:bg-rose-600/25 border border-[#2C425E] hover:border-rose-400/60 text-[#91A1B5] hover:text-rose-200 flex items-center justify-center cursor-pointer"
+                          >
+                            <Ban className="w-3.5 h-3.5" />
                           </button>
                         </div>
                       )}

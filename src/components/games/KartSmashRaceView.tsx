@@ -9,7 +9,12 @@ import {
   Trophy,
   Volume2,
 } from 'lucide-react';
-import type { PaidPrizePayoutEntry } from '../../config/gamesConfig';
+import {
+  KART_POWERUP_CATALOG,
+  KART_TRACK_CATALOG,
+  type KartPowerupType,
+  type PaidPrizePayoutEntry,
+} from '../../config/gamesConfig';
 import {
   getKartCarSpec,
   type KartCarId,
@@ -38,12 +43,15 @@ import {
 import { CoinIcon } from '../CoinIcon';
 
 export interface KartRaceRoomStateView {
+  trackId?: string;
   phase: 'COUNTDOWN' | 'RACING' | 'FINISHED';
   totalLaps: number;
   countdownEndsAtMs: number;
   raceStartedAtMs: number;
   firstFinishAtMs: number | null;
   finishGraceMs: number;
+  itemBoxes?: { id: string; x: number; z: number; readyAtMs: number }[];
+  lastItemEvent?: { seq: number; uid: string; username: string; item: KartPowerupType; atMs: number } | null;
   racers: Record<
     string,
     {
@@ -60,6 +68,7 @@ export interface KartRaceRoomStateView {
       steer: number;
       drifting: boolean;
       nitroActive: boolean;
+      heldItem?: KartPowerupType | null;
       lap: number;
       nextCheckpoint: number;
       totalProgress: number;
@@ -82,6 +91,7 @@ interface KartSmashRaceViewProps {
   payouts?: PaidPrizePayoutEntry[];
   xpAwarded?: number;
   busy?: boolean;
+  onAction?: (action: string, payload?: Record<string, unknown>) => Promise<void> | void;
   onPlayAgain: () => void;
   onExit: () => void;
 }
@@ -143,18 +153,26 @@ export default function KartSmashRaceView({
   payouts,
   xpAwarded,
   busy = false,
+  onAction,
   onPlayAgain,
   onExit,
 }: KartSmashRaceViewProps) {
   const { effectiveQuality: quality, setPreference: setQuality } = useGraphicsQuality();
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<KartRaceController | null>(null);
+  const lastItemSeqRef = useRef<number>(0);
 
   const [autoGas, setAutoGas] = useState(true);
   const [contextLost, setContextLost] = useState(false);
   const [remountKey, setRemountKey] = useState(0);
   const [qualityNotice, setQualityNotice] = useState<string | null>(null);
+  const [itemAlert, setItemAlert] = useState<string | null>(null);
   const [showPodium, setShowPodium] = useState(isFinished);
+
+  const trackTheme = useMemo(
+    () => KART_TRACK_CATALOG.find((t) => t.id === (kartRace.trackId || 'golden_circuit')) || KART_TRACK_CATALOG[0],
+    [kartRace.trackId]
+  );
 
   const [hud, setHud] = useState<KartLiveHudSnapshot>(() => ({
     phase: kartRace.phase,
@@ -166,6 +184,10 @@ export default function KartSmashRaceView({
     totalRacers: Object.keys(kartRace.racers).length || 2,
     nitroPct: 45,
     nitroActive: false,
+    heldItem: null,
+    turboActive: false,
+    shieldActive: false,
+    slowedActive: false,
     drifting: false,
     localFinished: false,
     minimapRacers: [],
@@ -217,6 +239,7 @@ export default function KartSmashRaceView({
     const ctrl = mountKartRaceEngine({
       container: host,
       myUid,
+      trackId: kartRace.trackId || 'golden_circuit',
       initialPhase: kartRace.phase,
       countdownEndsAtMs: kartRace.countdownEndsAtMs,
       racers: initialRacers,
@@ -260,6 +283,13 @@ export default function KartSmashRaceView({
     const unsub = rivoSocket.subscribe((msg: any) => {
       if (msg?.type === 'kart:snapshot' && msg.roomId === roomId) {
         engineRef.current?.applyServerSnapshot(msg as KartServerSnapshot);
+        const ev = (msg as KartServerSnapshot).lastItemEvent;
+        if (ev && ev.seq > lastItemSeqRef.current) {
+          lastItemSeqRef.current = ev.seq;
+          const spec = KART_POWERUP_CATALOG[ev.item];
+          setItemAlert(`${ev.username} activated ${spec?.name || ev.item}!`);
+          window.setTimeout(() => setItemAlert(null), 2600);
+        }
       }
     });
     return unsub;
@@ -366,7 +396,7 @@ export default function KartSmashRaceView({
             <p className="text-[11px] text-[#A5B4C7] mt-0.5">
               {mode === 'PAID'
                 ? `Paid Race · ${prizeCoins.toLocaleString()} RIVO Coins Prize Pool (10% fee)`
-                : `Free Practice · +${xpAwarded || 20} XP & Daily Tasks (No Coin Prize)`}
+                : `Friendly Race · +${xpAwarded || 20} XP & Daily Tasks (No Coin Prize)`}
             </p>
           </div>
         </div>
@@ -399,7 +429,6 @@ export default function KartSmashRaceView({
                     </span>
                     <span className="font-bold text-white truncate">
                       {r.username}
-                      {r.isBot ? ' (Practice)' : ''}
                     </span>
                     <span className="text-[10px] text-[#8EA0B8] hidden sm:inline truncate">
                       · {carName}
@@ -422,7 +451,7 @@ export default function KartSmashRaceView({
             {mode === 'FREE' && (
               <div className="pt-1 border-t border-[#1D2D44] flex items-center gap-1.5 text-[10px] text-sky-200">
                 <Sparkles className="w-3.5 h-3.5 text-[#38B6FF] shrink-0" />
-                <span>Free Practice complete — no coins taken or awarded. XP updated.</span>
+                <span>Friendly race complete — XP and leaderboard stats updated.</span>
               </div>
             )}
           </div>
@@ -510,7 +539,49 @@ export default function KartSmashRaceView({
             <span className="truncate max-w-[110px]">{activeSpeakerNames.join(', ')}</span>
           </div>
         )}
+
+        {(hud.turboActive || hud.shieldActive || hud.slowedActive) && (
+          <div className="flex items-center gap-1.5">
+            {hud.turboActive && (
+              <span className="px-2 py-1 rounded-lg bg-amber-500/25 border border-amber-400/60 text-[10px] font-black text-amber-200">
+                TURBO
+              </span>
+            )}
+            {hud.shieldActive && (
+              <span className="px-2 py-1 rounded-lg bg-sky-500/25 border border-sky-400/60 text-[10px] font-black text-sky-200">
+                SHIELD
+              </span>
+            )}
+            {hud.slowedActive && !hud.shieldActive && (
+              <span className="px-2 py-1 rounded-lg bg-purple-500/30 border border-purple-400/60 text-[10px] font-black text-purple-200">
+                SLOWED
+              </span>
+            )}
+          </div>
+        )}
       </div>
+
+      {/* Item Event Toast */}
+      {itemAlert && (
+        <div className="pointer-events-none absolute top-14 left-1/2 -translate-x-1/2 z-20 px-3.5 py-1.5 rounded-xl bg-[#090F1C]/92 border border-purple-400/60 text-[11px] font-extrabold text-purple-100">
+          {itemAlert}
+        </div>
+      )}
+
+      {/* Held Mystery Power-Up Button */}
+      {hud.heldItem && hud.phase === 'RACING' && (
+        <button
+          type="button"
+          onClick={() => {
+            triggerHaptic(20);
+            void onAction?.('USE_ITEM');
+          }}
+          className="absolute top-16 left-2 z-20 h-11 px-3.5 rounded-xl bg-gradient-to-r from-purple-600 to-fuchsia-600 border-2 border-white/80 text-white text-[11px] font-black inline-flex items-center gap-2 shadow-[0_0_18px_rgba(168,85,247,0.55)] cursor-pointer active:scale-95"
+        >
+          <Sparkles className="w-4 h-4 text-amber-200" />
+          <span>USE {KART_POWERUP_CATALOG[hud.heldItem]?.name || hud.heldItem}</span>
+        </button>
+      )}
 
       {/* TOP-RIGHT HUD: Live Circuit Minimap */}
       <div className="pointer-events-none absolute top-2 right-2 z-10 w-24 h-24 sm:w-28 sm:h-28 rounded-xl bg-[#090F1C]/82 border border-[#2C425E] p-1.5">
@@ -554,7 +625,7 @@ export default function KartSmashRaceView({
         <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
           <div className="px-6 py-3 rounded-2xl bg-[#090F1C]/88 border border-[#F5C542]/60 text-center">
             <p className="text-[11px] font-bold tracking-widest uppercase text-[#FFE07D]">
-              Golden Hour City Circuit
+              {trackTheme.name}
             </p>
             <p className="text-5xl font-mono-num font-black text-white leading-none mt-1">
               {hud.countdownNumber}

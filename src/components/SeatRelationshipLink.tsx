@@ -5,6 +5,7 @@ import {
   getRelationshipLinkPalette,
 } from '../config/roomConfig';
 import { resolveCpHeartAsset } from '../config/tagAssets';
+import { BffTagVisualEffects } from './BffTagVisualEffects';
 import { RelationshipTagIconSvg } from './RelationshipTagIconSvg';
 import type { RoomSeatLink } from '../types/rivo';
 
@@ -113,13 +114,12 @@ function CpHeartArtwork({
 }
 
 /**
- * Glowing white-and-colored HEARTBEAT (ECG) line + travelling light pulse +
- * floating center Relationship Tag (or Lv.1-10 CP Heart — no ribbon bow or tails)
- * + soft glow + twinkling sparkles.
- *
- * Rendered strictly in the link layer ABOVE frames and BELOW seat names, centered vertically
- * on the avatars' center line, never changing avatar size. Only the center tag/heart itself
- * is tappable (`pointer-events-auto`).
+ * Clean, transparent floating Relationship Tag (or Lv.1-10 CP Heart) centered between
+ * connected neighbor avatars on the seat stage.
+ * - Zero ECG / heartbeat waveform lines
+ * - Zero pulsing or rectangular background containers
+ * - Progressive 10-level BFF visual effects (soft glow -> sparkles -> floating motifs -> wings -> legendary gold)
+ * - Only the center emblem itself is tappable (`pointer-events-auto`)
  */
 export function SeatRelationshipLink({
   link,
@@ -128,139 +128,31 @@ export function SeatRelationshipLink({
   onImageMissing,
 }: SeatRelationshipLinkProps) {
   const isCp = link.kind === 'CP';
-  const palette = getRelationshipLinkPalette(link.kind, link.tagId);
   const cpLevel = Math.max(1, Math.min(10, Number(link.cpLevel || 1)));
+  const tagLevel = Math.max(1, Math.min(10, Number(link.tagLevel || 1)));
 
   const baseEmblemSize = isCp
     ? getCpHeartSizePx(cpLevel)
     : ROOM_SEAT_CONFIG.tagEmblemSizePx;
   const emblemSize =
-    variant === 'extra' ? Math.round(baseEmblemSize * 0.9) : baseEmblemSize;
-
-  const safeId = link.pairKey.replace(/[^a-zA-Z0-9_-]/g, '_');
-  const glowFilterId = `rivoEcgGlow_${safeId}_${variant}`;
-  const lineGradId = `rivoEcgGrad_${safeId}_${variant}`;
-
-  // Symmetric ECG heartbeat waveform running from each avatar edge cleanly to the center
-  const ecgPath =
-    variant === 'top'
-      ? 'M 0 24 H 16 L 21 18 L 25 28 L 30 10 L 35 36 L 40 20 L 44 24 H 76 L 80 20 L 85 36 L 90 10 L 95 28 L 99 18 L 104 24 H 120'
-      : 'M 0 24 H 10 L 18 11 L 25 35 L 33 17 L 39 24 H 81 L 87 17 L 95 35 L 102 11 L 110 24 H 120';
+    variant === 'extra' ? Math.round(baseEmblemSize * 0.88) : baseEmblemSize;
 
   return (
     <div
-      className="pointer-events-none relative w-full h-12 flex items-center justify-center select-none overflow-visible"
+      className="pointer-events-none relative w-full h-12 flex items-center justify-center select-none overflow-visible bg-transparent"
       style={{ minWidth: `${ROOM_SEAT_CONFIG.minNeighborGapPx}px` }}
     >
-      {/* Glowing white-and-colored HEARTBEAT (ECG) line + bright travelling pulse */}
-      <svg
-        width="100%"
-        height="48"
-        viewBox="0 0 120 48"
-        preserveAspectRatio="none"
-        fill="none"
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 w-full h-full overflow-visible"
-      >
-        <defs>
-          <linearGradient id={lineGradId} x1="0" y1="24" x2="120" y2="24" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor={palette.primary} stopOpacity="0.35" />
-            <stop offset="20%" stopColor={palette.primary} stopOpacity="0.98" />
-            <stop offset="50%" stopColor="#FFFFFF" stopOpacity="1" />
-            <stop offset="80%" stopColor={palette.primary} stopOpacity="0.98" />
-            <stop offset="100%" stopColor={palette.primary} stopOpacity="0.35" />
-          </linearGradient>
-          <filter id={glowFilterId} x="-15%" y="-60%" width="130%" height="220%">
-            <feGaussianBlur stdDeviation="2.4" result="blur" />
-            <feMerge>
-              <feMergeNode in="blur" />
-              <feMergeNode in="SourceGraphic" />
-            </feMerge>
-          </filter>
-        </defs>
-
-        {/* Colored soft outer glow ECG stroke */}
-        <path
-          d={ecgPath}
-          stroke={palette.primary}
-          strokeOpacity="0.9"
-          strokeWidth="3.6"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          vectorEffect="non-scaling-stroke"
-          filter={`url(#${glowFilterId})`}
-          className="rivo-seat-link-pulse"
-        />
-
-        {/* Crisp white-and-colored ECG core line */}
-        <path
-          d={ecgPath}
-          stroke={`url(#${lineGradId})`}
-          strokeWidth="1.6"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          vectorEffect="non-scaling-stroke"
-        />
-
-        {/* Bright white light pulse travelling along the ECG waveform */}
-        <path
-          d={ecgPath}
-          stroke="#FFFFFF"
-          strokeWidth="2.4"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          vectorEffect="non-scaling-stroke"
-          filter={`url(#${glowFilterId})`}
-          className="rivo-ecg-pulse-travel"
-        />
-      </svg>
-
-      {/* Soft relationship-colored ambient halo behind the floating emblem */}
-      <span
-        aria-hidden="true"
-        className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full blur-md rivo-seat-link-pulse"
-        style={{
-          width: `${Math.round(emblemSize * 1.15)}px`,
-          height: `${Math.round(emblemSize * 1.15)}px`,
-          background: `radial-gradient(circle, ${palette.glowRgba} 0%, transparent 72%)`,
-        }}
-      />
-
-      {/* Subtle twinkling sparkles around the center emblem (non-distorting SVG) */}
-      <svg
-        width="60"
-        height="48"
-        viewBox="0 0 68 54"
-        fill="none"
-        aria-hidden="true"
-        className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 overflow-visible"
-      >
-        <path
-          d="M11 10L12.2 13.8L16 15L12.2 16.2L11 20L9.8 16.2L6 15L9.8 13.8L11 10Z"
-          fill="#FFFFFF"
-          className="rivo-seat-sparkle"
-        />
-        <path
-          d="M57 12L58 15L61 16L58 17L57 20L56 17L53 16L56 15L57 12Z"
-          fill={palette.light}
-          className="rivo-seat-sparkle-delayed"
-        />
-        <circle cx="15" cy="40" r="1.7" fill={palette.light} className="rivo-seat-sparkle-delayed" />
-        <circle cx="53" cy="39" r="1.5" fill="#FFFFFF" className="rivo-seat-sparkle" />
-      </svg>
-
-      {/* ONLY the center tag/heart emblem itself is tappable */}
       <button
         type="button"
         onClick={(e) => {
           e.stopPropagation();
           onClick?.(link);
         }}
-        title={link.label}
+        title={isCp ? `${link.label} · CP Lv.${cpLevel}` : `${link.label} · Lv.${tagLevel}`}
         aria-label={`Open ${link.label} relationship`}
-        className="pointer-events-auto relative z-10 flex items-center justify-center cursor-pointer transition-transform hover:scale-110 active:scale-95 focus:outline-none rivo-seat-emblem-pulse"
+        className="pointer-events-auto relative z-10 flex items-center justify-center cursor-pointer transition-transform duration-150 hover:scale-110 active:scale-95 focus:outline-none bg-transparent border-0 p-0"
       >
-        <span className="pointer-events-none relative z-10 flex items-center justify-center">
+        <span className="pointer-events-none relative z-10 flex items-center justify-center bg-transparent">
           {isCp ? (
             <CpHeartArtwork
               cpLevel={cpLevel}
@@ -268,17 +160,14 @@ export function SeatRelationshipLink({
               onMissing={(src) => onImageMissing?.({ link, src })}
             />
           ) : (
-            <span
-              className="pointer-events-none inline-flex items-center justify-center"
-              style={{ filter: `drop-shadow(0 0 8px ${palette.glowRgba})` }}
-            >
+            <BffTagVisualEffects level={tagLevel} tagId={link.tagId} size="seat">
               <RelationshipTagIconSvg
                 tagId={link.tagId || 'friend'}
                 size={emblemSize}
                 variant="seat"
                 onImageMissing={({ src }) => onImageMissing?.({ link, src })}
               />
-            </span>
+            </BffTagVisualEffects>
           )}
         </span>
       </button>

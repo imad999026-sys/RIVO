@@ -50,7 +50,7 @@ const ORDERED_GRANT_BUBBLES = [
 ];
 
 export function AdminGrantEventBadge({ adminRole }: { adminRole: AdminRole }) {
-  const canGrant = adminRole === 'SUPER_ADMIN' || adminRole === 'EVENT_MANAGER';
+  const canGrant = adminRole === 'SUPER_ADMIN' || adminRole === 'ADMIN' || adminRole === 'EVENT_MANAGER';
   const [itemTab, setItemTab] = useState<'BUBBLE' | 'BADGE'>('BUBBLE');
 
   // Event Badge Grant state

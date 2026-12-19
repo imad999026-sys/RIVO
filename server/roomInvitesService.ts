@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { getStore, persistStore } from './store.ts';
+import { getStore, isRealHumanUserRecord, persistStore } from './store.ts';
 import { signRoomInviteToken, verifyRoomInviteToken } from './voiceToken.ts';
 import { ROOM_INVITE_CONFIG, VOICE_CONFIG } from '../src/config/voiceConfig.ts';
 import { getEffectiveVipLevel, getSafeFrameId } from '../src/config/economyConfig.ts';
@@ -124,6 +124,7 @@ export function listRoomInviteCandidates(params: {
   const recentPlayers: RoomInviteCandidate[] = [];
 
   for (const member of Object.values(store.users)) {
+    if (!isRealHumanUserRecord(member)) continue;
     const c = buildCandidate(member, 'FRIEND');
     if (!c) continue;
     friends.push(c);

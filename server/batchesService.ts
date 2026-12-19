@@ -617,6 +617,7 @@ const BATCH_CATALOG: BatchBlueprint[] = [
     rarity: 'OFFICIAL',
     evaluate: (ctx) => {
       const earned =
+        ctx.verifiedAdminRole === 'ADMIN' ||
         ctx.verifiedAdminRole === 'FINANCE_ADMIN' ||
         ctx.verifiedAdminRole === 'GIFT_MANAGER' ||
         ctx.verifiedAdminRole === 'EVENT_MANAGER';

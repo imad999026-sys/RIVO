@@ -60,7 +60,7 @@ import {
   RivoUsername,
 } from './RivoBrand';
 import { CoinIcon } from './CoinIcon';
-import { RivoVipBadge, getCharmBatchInfo } from './RivoBadges';
+import { RivoVipBadge, formatCharmCountShort, getCharmBatchInfo } from './RivoBadges';
 import { ProfileMediaCropModal } from './ProfileMediaCropModal';
 import { CreateGiftScreen } from './CreateGiftScreen';
 import { HelpSupportSheet } from './HelpSupportSheet';
@@ -876,7 +876,13 @@ export function ProfileAndSettings({
     0,
     Math.floor(publicSummary?.user?.charmPoints ?? rivoUser.charmPoints ?? 0)
   );
-  const charmBatchMeta = getCharmBatchInfo(charmPointsVal);
+  const resolvedCharmLevel = Math.max(
+    1,
+    Math.floor(publicSummary?.user?.charmLevel ?? rivoUser.charmLevel ?? 1)
+  );
+  const resolvedCharmTier =
+    publicSummary?.user?.charmTier || rivoUser.charmTier || charmInfo.tier;
+  const charmBatchMeta = getCharmBatchInfo(resolvedCharmLevel, resolvedCharmTier);
   const userAge =
     typeof (rivoUser as unknown as { age?: number | null }).age === 'number'
       ? (rivoUser as unknown as { age?: number | null }).age
@@ -886,7 +892,7 @@ export function ProfileAndSettings({
     <div
       className={
         isFullProfile || isBadgeGallery
-          ? '-mx-4 sm:-mx-6 lg:-mx-8 -my-4 sm:-my-6 min-h-screen bg-rivo-bg text-white'
+          ? '-mx-4 sm:-mx-6 lg:-mx-8 -my-4 sm:-my-6 min-h-screen min-h-[100dvh] bg-rivo-bg text-white'
           : isMeHub
             ? '-mx-4 sm:-mx-6 lg:-mx-8 -mt-4 sm:-mt-6 px-3 sm:px-4 pt-3 pb-2 bg-rivo-bg text-white'
             : 'space-y-6 pb-24 lg:pb-12 max-w-4xl mx-auto'
@@ -925,8 +931,8 @@ export function ProfileAndSettings({
           gender={publicSummary?.user?.gender || rivoUser.gender}
           age={userAge}
           charmPoints={charmPointsVal}
-          charmLevel={rivoUser.charmLevel || charmBatchMeta.batch}
-          charmTier={rivoUser.charmTier || charmBatchMeta.tier}
+          charmLevel={resolvedCharmLevel}
+          charmTier={charmBatchMeta.tier}
           vipLevel={effectiveVipLevel}
           hasActiveVip={hasActiveVip(rivoUser)}
           newVisitorsCount={newVisitorsCount}
@@ -1314,8 +1320,8 @@ export function ProfileAndSettings({
               },
               {
                 label: 'Charm Batch',
-                value: `${charmInfo.tierLabel} ${charmInfo.batch}`,
-                sub: `${rivoUser.charmPoints.toLocaleString()} Charm pts`,
+                value: `${charmInfo.tierLabel} · Level ${charmInfo.batch}`,
+                sub: `${formatCharmCountShort(rivoUser.charmPoints)} Charm pts`,
               },
               {
                 label: 'Gifts Sent',

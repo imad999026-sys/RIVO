@@ -49,6 +49,10 @@ export interface KartServerSnapshotRacer {
   steer: number;
   drifting: boolean;
   nitroActive: boolean;
+  heldItem?: 'TURBO' | 'SHIELD' | 'SHOCKWAVE' | null;
+  turboActive?: boolean;
+  shieldActive?: boolean;
+  slowedActive?: boolean;
   lap: number;
   nextCheckpoint: number;
   totalProgress: number;
@@ -56,11 +60,21 @@ export interface KartServerSnapshotRacer {
   finishedAtMs: number | null;
 }
 
+export interface KartServerItemBoxSnapshot {
+  id: string;
+  x: number;
+  z: number;
+  readyAtMs: number;
+}
+
 export interface KartServerSnapshot {
+  trackId?: string;
   phase: 'COUNTDOWN' | 'RACING' | 'FINISHED';
   countdownEndsAtMs: number;
   liveOrder: string[];
   finishOrder: string[];
+  itemBoxes?: KartServerItemBoxSnapshot[];
+  lastItemEvent?: { seq: number; uid: string; username: string; item: 'TURBO' | 'SHIELD' | 'SHOCKWAVE'; atMs: number } | null;
   racers: KartServerSnapshotRacer[];
 }
 
@@ -83,6 +97,10 @@ export interface KartLiveHudSnapshot {
   totalRacers: number;
   nitroPct: number;
   nitroActive: boolean;
+  heldItem: 'TURBO' | 'SHIELD' | 'SHOCKWAVE' | null;
+  turboActive: boolean;
+  shieldActive: boolean;
+  slowedActive: boolean;
   drifting: boolean;
   localFinished: boolean;
   minimapRacers: {
@@ -157,6 +175,7 @@ function lerpAngle(current: number, target: number, alpha: number): number {
 export function mountKartRaceEngine(params: {
   container: HTMLDivElement;
   myUid: string;
+  trackId?: string;
   initialPhase: 'COUNTDOWN' | 'RACING' | 'FINISHED';
   countdownEndsAtMs: number;
   racers: KartRaceInitialRacer[];
@@ -208,10 +227,8 @@ export function mountKartRaceEngine(params: {
   };
   renderer.domElement.addEventListener('webglcontextlost', onCtxLost);
 
-  // 2. Scene, Golden-Hour Fog & Studio RoomEnvironment Reflections
+  // 2. Scene, Track-Themed Fog & Studio RoomEnvironment Reflections
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0xcf7c54);
-  scene.fog = new THREE.FogExp2(0xd88c5c, 0.0023);
 
   const pmrem = new THREE.PMREMGenerator(renderer);
   const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -220,12 +237,29 @@ export function mountKartRaceEngine(params: {
     currentQuality === 'ultra' ? 1.52 : currentQuality === 'high' ? 1.35 : 1.0;
   pmrem.dispose();
 
-  // 3. Golden-Hour Low Sun + Cool Sky Hemisphere Fill
-  const hemi = new THREE.HemisphereLight(0x88b4e8, 0x4b362b, 0.85);
+  // 3. Build Selected Circuit Theme first so fog/sky/sun stay matched
+  const circuit: BuiltCityCircuit = buildGoldenHourCityCircuit(
+    renderer,
+    currentQuality,
+    params.trackId || 'golden_circuit'
+  );
+  scene.background = new THREE.Color(circuit.trackTheme.fogHex);
+  scene.fog = new THREE.FogExp2(circuit.trackTheme.fogHex, circuit.trackTheme.fogDensity);
+  scene.add(circuit.group);
+
+  // 4. Low Sun + Cool Sky Hemisphere Fill
+  const hemi = new THREE.HemisphereLight(
+    circuit.trackTheme.id === 'neon_harbor' ? 0x38bdf8 : 0x88b4e8,
+    0x4b362b,
+    0.85
+  );
   scene.add(hemi);
 
-  const sunLight = new THREE.DirectionalLight(0xffbe7b, 2.65);
-  sunLight.position.set(160, 46, -120); // Low golden-hour sun casting long dramatic shadows
+  const sunLight = new THREE.DirectionalLight(
+    circuit.trackTheme.sunLightHex,
+    circuit.trackTheme.sunIntensity
+  );
+  sunLight.position.set(160, 46, -120); // Low sun casting dramatic shadows
   sunLight.castShadow = !isSoftwareGl && currentQuality !== 'low';
   const shadowSize = getQualityCaps(isSoftwareGl ? 'low' : currentQuality).shadowMapSize;
   sunLight.shadow.mapSize.set(shadowSize, shadowSize);
@@ -241,17 +275,13 @@ export function mountKartRaceEngine(params: {
   scene.add(sunLight);
   scene.add(sunLight.target);
 
-  // 4. Chase Camera
+  // 5. Chase Camera
   const camera = new THREE.PerspectiveCamera(
     60,
     Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
     0.3,
     750
   );
-
-  // 5. Build Golden-Hour City Circuit
-  const circuit: BuiltCityCircuit = buildGoldenHourCityCircuit(renderer, currentQuality);
-  scene.add(circuit.group);
 
   // 6. Audio Synthesizer
   const audio = new KartRaceAudioEngine();
@@ -401,6 +431,10 @@ export function mountKartRaceEngine(params: {
     driftBoostTimer: 0,
     nitroCharge: 45, // Start with 45% nitro so players can test boost early
     nitroActive: false,
+    heldItem: null as 'TURBO' | 'SHIELD' | 'SHOCKWAVE' | null,
+    turboActive: false,
+    shieldActive: false,
+    slowedActive: false,
     lap: myInitial.lap || 1,
     nextCheckpoint: myInitial.nextCheckpoint || 1,
     passedCheckpoints: 0,
@@ -565,7 +599,8 @@ export function mountKartRaceEngine(params: {
       localCar.driftBoostTimer = Math.max(0, localCar.driftBoostTimer - dt);
     }
 
-    const boostMul = localCar.nitroActive ? 1.26 : localCar.driftBoostTimer > 0 ? 1.12 : 1.0;
+    const itemSpeedMul = localCar.turboActive ? 1.28 : localCar.slowedActive && !localCar.shieldActive ? 0.68 : 1.0;
+    const boostMul = (localCar.nitroActive ? 1.26 : localCar.driftBoostTimer > 0 ? 1.12 : 1.0) * itemSpeedMul;
     const effectiveTopSpeed = maxSpeed * boostMul;
 
     // Forward/Right unit vectors from car yaw
@@ -972,7 +1007,11 @@ export function mountKartRaceEngine(params: {
         position,
         totalRacers: remoteCars.size + 1,
         nitroPct: Math.round(localCar.nitroCharge),
-        nitroActive: localCar.nitroActive,
+        nitroActive: localCar.nitroActive || localCar.turboActive,
+        heldItem: localCar.heldItem,
+        turboActive: localCar.turboActive,
+        shieldActive: localCar.shieldActive,
+        slowedActive: localCar.slowedActive,
         drifting: localCar.drifting,
         localFinished: localCar.localFinished,
         minimapRacers,
@@ -1027,11 +1066,24 @@ export function mountKartRaceEngine(params: {
       if (snapshot.liveOrder?.length) {
         liveOrder = snapshot.liveOrder;
       }
+      if (Array.isArray(snapshot.itemBoxes)) {
+        const nowMs = Date.now();
+        for (const box of snapshot.itemBoxes) {
+          const mesh = circuit.itemBoxMeshes.find((m) => m.id === box.id);
+          if (mesh) {
+            mesh.group.visible = nowMs >= box.readyAtMs;
+          }
+        }
+      }
       for (const sr of snapshot.racers) {
         if (sr.uid === myUid) {
-          // Server is authoritative for validated laps, checkpoints & finish state
+          // Server is authoritative for validated laps, checkpoints, items & finish state
           localCar.lap = sr.lap;
           localCar.nextCheckpoint = sr.nextCheckpoint;
+          localCar.heldItem = sr.heldItem ?? null;
+          localCar.turboActive = Boolean(sr.turboActive);
+          localCar.shieldActive = Boolean(sr.shieldActive);
+          localCar.slowedActive = Boolean(sr.slowedActive);
           if (sr.finishRank !== null && !localCar.localFinished) {
             localCar.localFinished = true;
             localCar.finishRank = sr.finishRank;

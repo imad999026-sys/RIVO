@@ -482,6 +482,18 @@ export function RivoGiftStoreSheet({
     return gifts.filter((g) => resolveStoreCategory(g) === activeCategory);
   }, [gifts, activeCategory]);
 
+  // All official existing gifts ordered cleanly (Normal then VIP by price) so users can cycle all 20 previews
+  const previewableGiftList = useMemo(() => {
+    const official = gifts.filter((g) => Boolean(resolveGiftCatalogSpec(g)));
+    const source = official.length > 0 ? official : gifts;
+    return [...source].sort((a, b) => {
+      const aVip = a.minVipLevel || resolveGiftCatalogSpec(a)?.vipLevel || 0;
+      const bVip = b.minVipLevel || resolveGiftCatalogSpec(b)?.vipLevel || 0;
+      if ((aVip > 0) !== (bVip > 0)) return aVip > 0 ? 1 : -1;
+      return a.price - b.price;
+    });
+  }, [gifts]);
+
   useEffect(() => {
     if (filteredGifts.length > 0 && !filteredGifts.some((g) => g.id === selectedGiftId)) {
       // Pick first unlocked gift in the active tab when switching tabs
@@ -1115,11 +1127,29 @@ export function RivoGiftStoreSheet({
                           />
                         )}
 
-                        {/* Locked VIP indicator: lock icon + unified VipBadge */}
+                        {/* Locked VIP indicator: preview eye + unified VipBadge (zero coin deduction preview) */}
                         {isLockedVip && reqVip > 0 && (
                           <>
-                            <span className="absolute top-1.5 left-1.5 w-4 h-4 rounded-full bg-slate-900/75 text-white flex items-center justify-center z-10">
-                              <Lock className="w-2.5 h-2.5" />
+                            <span
+                              role="button"
+                              tabIndex={0}
+                              aria-label={`Preview ${gift.name}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                unlockGiftAudio();
+                                setPreviewModalGift(gift);
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  unlockGiftAudio();
+                                  setPreviewModalGift(gift);
+                                }
+                              }}
+                              className="absolute top-1.5 left-1.5 w-5 h-5 rounded-full bg-slate-900/80 hover:bg-slate-800 text-amber-300 flex items-center justify-center z-10 cursor-pointer"
+                            >
+                              <Eye className="w-2.5 h-2.5" />
                             </span>
                             <span className="absolute top-1 right-1 z-10">
                               <VipBadge level={reqVip} size={24} />
@@ -1429,9 +1459,11 @@ export function RivoGiftStoreSheet({
             )}
           </motion.div>
 
-          {/* Full-screen Animation Preview before sending (zero coin deduction) */}
+          {/* Full-screen 3D Animation Preview before sending (exact live parity, zero coin deduction) */}
           <GiftPreviewStageOverlay
             gift={previewModalGift}
+            giftList={previewableGiftList}
+            onSelectGift={(nextGift) => setPreviewModalGift(nextGift)}
             onClose={() => setPreviewModalGift(null)}
           />
         </motion.div>

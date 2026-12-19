@@ -35,6 +35,8 @@ export interface VoiceTokenPayload {
   ttlSec?: number;
   renewBeforeSec?: number;
   error?: string;
+  requiredEnv?: string[];
+  missingEnv?: string[];
   isSeated?: boolean;
   isMutedByAdmin?: boolean;
   micsUnavailable?: boolean;
@@ -182,6 +184,7 @@ export class VoiceProviderAdapter {
   private speakerVolume = 100;
   private autoplayBlocked = false;
   private lastError: string | null = null;
+  private missingEnv: string[] = [];
   private tokenExpiresAtMs: number | null = null;
   private localAudioLevel = 0;
 
@@ -239,7 +242,8 @@ export class VoiceProviderAdapter {
   public setUnconfigured(
     provider: VoiceProviderType,
     reason = 'Voice is not configured',
-    micPermission?: MicPermissionStatus
+    micPermission?: MicPermissionStatus,
+    missingEnv?: string[]
   ) {
     this.sessionEpoch += 1;
     this.intentionalDisconnect = true;
@@ -252,6 +256,7 @@ export class VoiceProviderAdapter {
     this.configured = false;
     this.connectionState = 'not_configured';
     this.lastError = reason;
+    this.missingEnv = Array.isArray(missingEnv) ? missingEnv : [];
     this.isPublishing = false;
     this.isMicMuted = true;
     this.localAudioLevel = 0;
@@ -267,7 +272,8 @@ export class VoiceProviderAdapter {
     provider: VoiceProviderType,
     configured: boolean,
     error?: string | null,
-    micPermission?: MicPermissionStatus
+    micPermission?: MicPermissionStatus,
+    missingEnv?: string[]
   ) {
     this.provider = provider;
     if (micPermission) {
@@ -279,13 +285,15 @@ export class VoiceProviderAdapter {
         this.connectionState = 'not_configured';
       }
       this.lastError = error || 'Voice is not configured';
+      this.missingEnv = Array.isArray(missingEnv) ? missingEnv : [];
     } else {
       if (this.connectionState === 'not_configured') {
         this.connectionState = 'offline';
       }
-      if (this.lastError === 'Voice is not configured') {
+      if (this.lastError?.startsWith('Voice is not configured')) {
         this.lastError = null;
       }
+      this.missingEnv = [];
     }
     this.emitState();
   }
@@ -327,6 +335,7 @@ export class VoiceProviderAdapter {
       localAudioLevel: this.isPublishing && !this.isMicMuted ? Math.round(this.localAudioLevel) : 0,
       subscribedUsers,
       lastError: this.lastError,
+      missingEnv: this.missingEnv,
       tokenExpiresAtMs: this.tokenExpiresAtMs,
     };
   }
@@ -492,7 +501,7 @@ export class VoiceProviderAdapter {
             await this.agoraClient.renewToken(fresh.token);
             this.scheduleTokenRenewal(fresh.expiresAtMs, fresh.renewBeforeSec);
           } else {
-            const ok = await this.performConnectInternal(fresh);
+            const ok = await this.performConnectInternal(fresh, true);
             if (ok && wasPublishing && fresh.role === 'publisher') {
               const pubRes = await this.performPublishMicrophoneInternal(fresh, this.lastInputDeviceId);
               if (pubRes.ok && wasMuted) {
@@ -526,7 +535,9 @@ export class VoiceProviderAdapter {
         if (!tokenPayload.configured) {
           this.setUnconfigured(
             tokenPayload.provider || VOICE_CONFIG.voiceProvider,
-            tokenPayload.error || 'Voice is not configured'
+            tokenPayload.error || 'Voice is not configured',
+            undefined,
+            tokenPayload.missingEnv
           );
         }
         return false;
@@ -535,22 +546,34 @@ export class VoiceProviderAdapter {
     });
   }
 
-  private async performConnectInternal(tokenPayload: VoiceTokenPayload): Promise<boolean> {
+  private async performConnectInternal(
+    tokenPayload: VoiceTokenPayload,
+    forceReconnect = false
+  ): Promise<boolean> {
     this.provider = tokenPayload.provider || VOICE_CONFIG.voiceProvider;
 
     if (!tokenPayload.configured || !tokenPayload.token) {
       await this.performDisconnectInternal(false);
-      this.setUnconfigured(this.provider, tokenPayload.error || 'Voice is not configured');
+      this.setUnconfigured(
+        this.provider,
+        tokenPayload.error || 'Voice is not configured',
+        undefined,
+        tokenPayload.missingEnv
+      );
       return false;
     }
+    this.missingEnv = [];
 
-    // If already connected to the exact same channel and provider, keep the live session
-    // (critical so converting Normal <-> Video NEVER drops the voice call!).
+    // If already connected or connecting to the exact same channel and provider, keep the live session
+    // (critical so converting Normal <-> Video or rapid taps NEVER drop or duplicate voice connections!).
     if (
+      !forceReconnect &&
       this.channelId === tokenPayload.channelId &&
       this.localUid === tokenPayload.uid &&
       this.configured &&
-      (this.connectionState === 'connected' || this.connectionState === 'reconnecting')
+      (this.connectionState === 'connected' ||
+        this.connectionState === 'connecting' ||
+        this.connectionState === 'reconnecting')
     ) {
       this.scheduleTokenRenewal(tokenPayload.expiresAtMs, tokenPayload.renewBeforeSec);
       return true;
@@ -757,7 +780,20 @@ export class VoiceProviderAdapter {
       this.emitAudioLevels();
     });
 
-    await client.join(tokenPayload.appId, tokenPayload.channelId, tokenPayload.token, tokenPayload.uid);
+    try {
+      await client.join(tokenPayload.appId, tokenPayload.channelId, tokenPayload.token, tokenPayload.uid);
+    } catch (joinErr) {
+      client.removeAllListeners();
+      try {
+        await client.leave();
+      } catch {
+        // ignore
+      }
+      if (this.agoraClient === client) {
+        this.agoraClient = null;
+      }
+      throw joinErr;
+    }
 
     if (this.sessionEpoch !== connectEpoch || this.agoraClient !== client || this.intentionalDisconnect) {
       try {
@@ -1195,10 +1231,23 @@ export class VoiceProviderAdapter {
         name === 'NotAllowedError' ||
         name === 'PermissionDeniedError' ||
         /permission denied|not allowed|denied/i.test(msg);
+      const notFound =
+        name === 'NotFoundError' ||
+        name === 'DevicesNotFoundError' ||
+        /requested device not found|no audio input|not found/i.test(msg);
+      const inUse =
+        name === 'NotReadableError' ||
+        name === 'TrackStartError' ||
+        name === 'AbortError';
       if (denied) {
         this.micPermission = 'denied';
         this.lastError =
           'Microphone permission was denied. Allow mic access in your browser settings to speak on a seat.';
+      } else if (notFound) {
+        this.lastError = 'No microphone detected. Connect or enable a microphone to speak.';
+      } else if (inUse) {
+        this.lastError =
+          'Microphone is busy or unavailable in another app. Close other voice apps and try again.';
       } else {
         this.lastError = msg || 'Unable to start microphone.';
       }

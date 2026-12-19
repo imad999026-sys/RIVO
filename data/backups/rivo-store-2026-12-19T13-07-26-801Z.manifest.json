@@ -1,0 +1,64 @@
+{
+  "createdAt": "2026-12-19T13:07:26.829Z",
+  "sourcePath": "/app/applet/data/rivo-store.json",
+  "backupFile": "/app/applet/data/backups/rivo-store-2026-12-19T13-07-26-801Z.json",
+  "sizeBytes": 808027,
+  "sha256": "66709d0291d3d19cd725a60322768ba087a33056949ee3e5bb2ca0b771f51c19",
+  "backupChecksumMatch": true,
+  "isolatedRestoreTestPassed": true,
+  "counts": {
+    "users": 2,
+    "wallets": 5,
+    "walletTransactions": 256,
+    "coinLedger": 254,
+    "gifts": 59,
+    "giftTransactions": 75,
+    "rooms": 5,
+    "gameMatches": 6,
+    "unifiedOrders": 8,
+    "vipSubscriptions": 1,
+    "auditLogs": 61,
+    "officialMessages": 108,
+    "usedIdempotencyKeys": 103,
+    "usedUtrs": 5,
+    "userSessions": 1,
+    "batchDefinitions": 32,
+    "ringCatalog": 25,
+    "quizQuestions": 36,
+    "topLevelKeys": 93
+  },
+  "walletIntegrity": {
+    "totalCoins": 7985,
+    "negativeWallets": 0,
+    "orphanWallets": [
+      {
+        "uid": "qa_host_1",
+        "balance": 15
+      },
+      {
+        "uid": "bot_groom_37cf278c78fe_1",
+        "balance": 0
+      },
+      {
+        "uid": "bot_groom_e6b10135bb0a_4",
+        "balance": 0
+      }
+    ],
+    "userBalances": [
+      {
+        "uid": "hL0KyeZSqIM7NBcenKsui5CjM5i2",
+        "rivoId": "RV-100421",
+        "username": "Sheikh",
+        "status": "ACTIVE",
+        "balance": 6810
+      },
+      {
+        "uid": "uYFLiG8BQKOBJitC5P5ltDNE3pm1",
+        "rivoId": "RV-100422",
+        "username": "Sheikh",
+        "status": "ACTIVE",
+        "balance": 1160
+      }
+    ]
+  }
+}

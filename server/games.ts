@@ -1339,6 +1339,9 @@ export function createGameSession(params: {
     throw new Error('Bots and AI players are disabled. RIVO Game Center matches are played with real players only (2–4 players).');
   }
   const store = getStore();
+  if (store.gameConfig?.gameRules?.[params.gameType]?.enabled === false) {
+    throw new Error('This game is temporarily disabled by admin.');
+  }
   const hostUser = store.users[params.hostUid];
   const { minPlayers, maxPlayers } = getGamePlayerBounds(params.gameType);
   const mode = resolveEnabledEntryMode(params.entryFeeCoins ?? 0);
@@ -1515,6 +1518,9 @@ export function matchmakeGameSession(params: {
   username: string;
   entryFeeCoins?: number;
 }): { session: LiveGameSession; matchedExisting: boolean } {
+  if (getStore().gameConfig?.gameRules?.[params.gameType]?.enabled === false) {
+    throw new Error('This game is temporarily disabled by admin.');
+  }
   const fee = Math.max(0, Math.floor(Number(params.entryFeeCoins ?? 0) || 0));
   const { maxPlayers } = getGamePlayerBounds(params.gameType);
   const openSessions = Array.from(activeSessions.values())

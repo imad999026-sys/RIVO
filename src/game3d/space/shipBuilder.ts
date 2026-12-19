@@ -271,6 +271,7 @@ export function buildCinematicSpaceShip(params: {
       transparent: true,
       opacity: quality === 'low' ? 0.24 : 0.34,
       depthWrite: false,
+      side: THREE.DoubleSide,
     })
   );
   const emissiveCyanMat = trackMat(
@@ -485,6 +486,7 @@ export function buildCinematicSpaceShip(params: {
             emissive: 0xffffff,
             emissiveIntensity: 1.15,
             roughness: 0.25,
+            side: THREE.DoubleSide,
           })
         )
       );
@@ -523,6 +525,7 @@ export function buildCinematicSpaceShip(params: {
             emissiveMap: textures.screenReactor,
             emissive: 0xffffff,
             emissiveIntensity: 1.15,
+            side: THREE.DoubleSide,
           })
         )
       );
@@ -550,6 +553,7 @@ export function buildCinematicSpaceShip(params: {
             emissiveMap: textures.screenMedbay,
             emissive: 0xffffff,
             emissiveIntensity: 1.1,
+            side: THREE.DoubleSide,
           })
         )
       );
@@ -568,6 +572,7 @@ export function buildCinematicSpaceShip(params: {
             emissiveMap: textures.screenSecurity,
             emissive: 0xffffff,
             emissiveIntensity: 1.2,
+            side: THREE.DoubleSide,
           })
         )
       );
@@ -638,6 +643,7 @@ export function buildCinematicSpaceShip(params: {
         trackMat(
           new THREE.MeshBasicMaterial({
             map: signTex,
+            side: THREE.DoubleSide,
           })
         )
       );
@@ -649,6 +655,7 @@ export function buildCinematicSpaceShip(params: {
     // Flush Merged Static Geometry Buckets
     const wallMesh = flushMerged(wallBucket, wallMat, group, false, allowShadows);
     if (wallMesh) {
+      wallMesh.userData.roomId = room.id;
       wallCollisionMeshes.push(wallMesh);
     }
     flushMerged(floorBucket, floorMat, group, false, allowShadows);

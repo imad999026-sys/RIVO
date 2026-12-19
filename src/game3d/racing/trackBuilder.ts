@@ -1,16 +1,20 @@
 import * as THREE from 'three';
 import {
+  KART_ITEM_BOX_SPOTS,
   KART_TRACK_HALF_WIDTH,
   KART_TRACK_NITRO_PADS,
   KART_TRACK_SAMPLES,
   getInterpolatedTrackPose,
   projectPointOntoTrack,
 } from '../../config/kartTrackConfig';
+import { KART_TRACK_CATALOG, type KartTrackThemeSpec } from '../../config/gamesConfig';
 import type { GraphicsQualityTier } from '../../lib/graphicsSettings';
 
 export interface BuiltCityCircuit {
   group: THREE.Group;
   nitroMeshes: { id: string; group: THREE.Group; ring: THREE.Mesh; core: THREE.Mesh }[];
+  itemBoxMeshes: { id: string; group: THREE.Group; cube: THREE.Mesh; halo: THREE.Mesh }[];
+  trackTheme: KartTrackThemeSpec;
   setCountdownStage: (stage: number) => void; // 0 = dark, 1 = 1 red, 2 = 2 red, 3 = 3 red, 4 = ALL GREEN GO!
   updateEnvironment: (timeSec: number) => void;
   dispose: () => void;
@@ -93,13 +97,17 @@ function createAsphaltTexture(
   return { map, roughnessMap };
 }
 
-function createCurbTexture(maxAnisotropy: number): THREE.CanvasTexture {
+function createCurbTexture(
+  maxAnisotropy: number,
+  primaryColor = '#dc2626',
+  secondaryColor = '#f8fafc'
+): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 64;
   c.height = 256;
   const ctx = c.getContext('2d')!;
   for (let y = 0; y < 256; y += 64) {
-    ctx.fillStyle = (y / 64) % 2 === 0 ? '#dc2626' : '#f8fafc';
+    ctx.fillStyle = (y / 64) % 2 === 0 ? primaryColor : secondaryColor;
     ctx.fillRect(0, y, 64, 64);
   }
   const tex = new THREE.CanvasTexture(c);
@@ -161,26 +169,26 @@ function createBuildingFacadeTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function createGoldenHourSkyTexture(): THREE.CanvasTexture {
+function createGoldenHourSkyTexture(theme?: KartTrackThemeSpec): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 512;
   c.height = 512;
   const ctx = c.getContext('2d')!;
   const grad = ctx.createLinearGradient(0, 0, 0, 512);
-  grad.addColorStop(0.0, '#131d3b'); // deep twilight zenith
-  grad.addColorStop(0.32, '#2d3f6b');
-  grad.addColorStop(0.54, '#8d5863');
-  grad.addColorStop(0.68, '#df7e4d'); // warm golden horizon band
-  grad.addColorStop(0.78, '#f6b868');
-  grad.addColorStop(1.0, '#30242d'); // below horizon haze
+  grad.addColorStop(0.0, theme?.skyTop || '#131d3b');
+  grad.addColorStop(0.35, theme?.id === 'neon_harbor' ? '#0f2947' : theme?.id === 'cyber_canyon' ? '#3b1452' : '#2d3f6b');
+  grad.addColorStop(0.56, theme?.id === 'neon_harbor' ? '#0e4c6b' : theme?.id === 'cyber_canyon' ? '#7e2262' : '#8d5863');
+  grad.addColorStop(0.69, theme?.skyHorizon || '#df7e4d');
+  grad.addColorStop(0.8, theme?.id === 'neon_harbor' ? '#22d3ee' : theme?.id === 'cyber_canyon' ? '#f472b6' : '#f6b868');
+  grad.addColorStop(1.0, theme?.id === 'neon_harbor' ? '#081826' : theme?.id === 'cyber_canyon' ? '#230d24' : '#30242d');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 512, 512);
 
-  // Soft glowing low sun halo
+  // Soft glowing low sun / moon halo
   const sunGrad = ctx.createRadialGradient(340, 332, 6, 340, 332, 118);
-  sunGrad.addColorStop(0, 'rgba(255, 252, 224, 1)');
-  sunGrad.addColorStop(0.22, 'rgba(255, 214, 130, 0.85)');
-  sunGrad.addColorStop(0.55, 'rgba(248, 138, 66, 0.32)');
+  sunGrad.addColorStop(0, theme?.id === 'neon_harbor' ? 'rgba(224,242,254,1)' : 'rgba(255, 252, 224, 1)');
+  sunGrad.addColorStop(0.22, theme?.id === 'neon_harbor' ? 'rgba(56,189,248,0.8)' : theme?.id === 'cyber_canyon' ? 'rgba(244,114,182,0.8)' : 'rgba(255, 214, 130, 0.85)');
+  sunGrad.addColorStop(0.55, theme?.id === 'neon_harbor' ? 'rgba(14,165,233,0.28)' : theme?.id === 'cyber_canyon' ? 'rgba(168,85,247,0.3)' : 'rgba(248, 138, 66, 0.32)');
   sunGrad.addColorStop(1, 'rgba(248, 138, 66, 0)');
   ctx.fillStyle = sunGrad;
   ctx.fillRect(0, 0, 512, 512);
@@ -260,8 +268,11 @@ function buildGuardRailGeometry(offset: number, heightBottom: number, heightTop:
 
 export function buildGoldenHourCityCircuit(
   renderer: THREE.WebGLRenderer,
-  qualityTier: GraphicsQualityTier
+  qualityTier: GraphicsQualityTier,
+  trackId = 'golden_circuit'
 ): BuiltCityCircuit {
+  const trackTheme =
+    KART_TRACK_CATALOG.find((t) => t.id === trackId) || KART_TRACK_CATALOG[0];
   const group = new THREE.Group();
   const maxAniso = Math.min(
     qualityTier === 'ultra' ? 16 : 8,
@@ -271,8 +282,8 @@ export function buildGoldenHourCityCircuit(
   const mats: THREE.Material[] = [];
   const texs: THREE.Texture[] = [];
 
-  // 1. Golden-Hour Sky Dome
-  const skyTex = createGoldenHourSkyTexture();
+  // 1. Track-Themed Sky Dome
+  const skyTex = createGoldenHourSkyTexture(trackTheme);
   texs.push(skyTex);
   const skyGeo = new THREE.SphereGeometry(520, 28, 20);
   const skyMat = new THREE.MeshBasicMaterial({
@@ -290,7 +301,7 @@ export function buildGoldenHourCityCircuit(
   const groundGeo = new THREE.PlaneGeometry(1100, 1100);
   groundGeo.rotateX(-Math.PI / 2);
   const groundMat = new THREE.MeshStandardMaterial({
-    color: 0x3a4735,
+    color: trackTheme.groundHex,
     roughness: 0.94,
     metalness: 0.02,
   });
@@ -326,6 +337,7 @@ export function buildGoldenHourCityCircuit(
   texs.push(asphaltMap, asphaltRough);
   const roadGeo = buildClosedRibbonGeometry(-KART_TRACK_HALF_WIDTH, KART_TRACK_HALF_WIDTH, 0.03);
   const roadMat = new THREE.MeshStandardMaterial({
+    color: trackTheme.roadTint,
     map: asphaltMap,
     roughnessMap: asphaltRough,
     roughness: 0.85,
@@ -337,8 +349,8 @@ export function buildGoldenHourCityCircuit(
   roadMesh.receiveShadow = true;
   group.add(roadMesh);
 
-  // 4. Alternating Red-White FIA Apex Curbs (Left & Right shoulders)
-  const curbTex = createCurbTexture(maxAniso);
+  // 4. Alternating FIA Apex Curbs (Left & Right shoulders, track themed)
+  const curbTex = createCurbTexture(maxAniso, trackTheme.curbPrimary, trackTheme.curbSecondary);
   texs.push(curbTex);
   const curbMat = new THREE.MeshStandardMaterial({
     map: curbTex,
@@ -576,7 +588,7 @@ export function buildGoldenHourCityCircuit(
   });
   const globeMat = new THREE.MeshStandardMaterial({
     color: 0xffedd5,
-    emissive: 0xfdba74,
+    emissive: trackTheme.lampGlowHex,
     emissiveIntensity: 2.2,
     roughness: 0.2,
   });
@@ -743,6 +755,38 @@ export function buildGoldenHourCityCircuit(
     return { id: pad.id, group: ng, ring, core };
   });
 
+  // 13. Rotating 3D Mystery Item Boxes synced with server KART_ITEM_BOX_SPOTS
+  const boxGeo = new THREE.BoxGeometry(1.15, 1.15, 1.15);
+  const haloGeo = new THREE.TorusGeometry(0.95, 0.08, 8, 20);
+  haloGeo.rotateX(Math.PI / 2);
+  const boxMat = new THREE.MeshStandardMaterial({
+    color: 0xfde047,
+    emissive: 0xa855f7,
+    emissiveIntensity: 1.5,
+    roughness: 0.2,
+    metalness: 0.65,
+  });
+  const haloMat = new THREE.MeshStandardMaterial({
+    color: 0x38bdf8,
+    emissive: 0x38bdf8,
+    emissiveIntensity: 1.8,
+    roughness: 0.25,
+    metalness: 0.4,
+  });
+  geos.push(boxGeo, haloGeo);
+  mats.push(boxMat, haloMat);
+
+  const itemBoxMeshes = KART_ITEM_BOX_SPOTS.map((spot) => {
+    const bg = new THREE.Group();
+    bg.position.set(spot.x, 0.14, spot.z);
+    const cube = new THREE.Mesh(boxGeo, boxMat);
+    cube.position.y = 1.25;
+    const halo = new THREE.Mesh(haloGeo, haloMat);
+    bg.add(cube, halo);
+    group.add(bg);
+    return { id: spot.id, group: bg, cube, halo };
+  });
+
   const setCountdownStage = (stage: number) => {
     // 0: dark, 1..3: progressive red lights, 4: ALL GREEN GO!
     for (let i = 0; i < lightMats.length; i++) {
@@ -766,6 +810,8 @@ export function buildGoldenHourCityCircuit(
   return {
     group,
     nitroMeshes,
+    itemBoxMeshes,
+    trackTheme,
     setCountdownStage,
     updateEnvironment: (timeSec: number) => {
       for (let i = 0; i < nitroMeshes.length; i++) {
@@ -773,6 +819,14 @@ export function buildGoldenHourCityCircuit(
         if (!nm.group.visible) continue;
         nm.core.rotation.y = timeSec * 2.6 + i;
         nm.core.position.y = 0.85 + Math.sin(timeSec * 4 + i) * 0.18;
+      }
+      for (let i = 0; i < itemBoxMeshes.length; i++) {
+        const bm = itemBoxMeshes[i];
+        if (!bm.group.visible) continue;
+        bm.cube.rotation.y = timeSec * 1.9 + i * 0.7;
+        bm.cube.rotation.x = Math.sin(timeSec * 1.3 + i) * 0.35;
+        bm.cube.position.y = 1.25 + Math.sin(timeSec * 3.1 + i) * 0.22;
+        bm.halo.rotation.z = timeSec * 1.2 + i;
       }
     },
     dispose: () => {

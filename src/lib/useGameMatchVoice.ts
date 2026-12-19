@@ -42,6 +42,8 @@ export interface GameMatchVoiceController {
   speakingUids: string[];
   /** Peer UIDs muted locally by the user */
   mutedPeerUids: string[];
+  /** Reason voice is disabled (host/admin toggle or dead spectator isolation) */
+  voiceDisabledReason: string | null;
   /** Toggle local microphone (requests mic permission on first tap only) */
   toggleMic: () => Promise<void>;
   /** Toggle match speaker output */
@@ -52,6 +54,8 @@ export interface GameMatchVoiceController {
   toggleMutePeer: (peerUid: string) => void;
   /** Report a player via RIVO's real moderation endpoint */
   reportPlayer: (targetUid: string, targetUsername: string, reason: string) => Promise<void>;
+  /** Block a player via RIVO's real block endpoint */
+  blockPlayer: (targetUid: string) => Promise<void>;
 }
 
 interface MatchVoiceTokenResponse {
@@ -78,13 +82,17 @@ export function useGameMatchVoice({
   myUid,
   players,
   supportsTeams,
+  voiceEnabled = true,
+  isDeadSpectator = false,
 }: {
   matchId: string | null;
   myUid: string | null;
   players: GameVoicePlayerRef[];
   supportsTeams: boolean;
+  voiceEnabled?: boolean;
+  isDeadSpectator?: boolean;
 }): GameMatchVoiceController {
-  const [isConfigured, setIsConfigured] = useState(true);
+  const [isConfigured, setIsConfigured] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [micOn, setMicOn] = useState(false);
   const [micPermissionGranted, setMicPermissionGranted] = useState(false);
@@ -101,6 +109,7 @@ export function useGameMatchVoice({
   const agoraRemoteUsersRef = useRef<Map<string, IAgoraRTCRemoteUser>>(new Map());
   const agoraChannelRef = useRef<string | null>(null);
   const agoraTokenPayloadRef = useRef<MatchVoiceTokenResponse | null>(null);
+  const renewTimerRef = useRef<number | null>(null);
   const peerTeamOnlyMapRef = useRef<Map<string, boolean>>(new Map());
 
   // Legacy WebRTC fallback refs (used only when provider !== 'agora')
@@ -125,6 +134,12 @@ export function useGameMatchVoice({
   speakerMutedRef.current = speakerMuted;
   teamOnlyRef.current = teamOnly;
   micOnRef.current = micOn;
+
+  const voiceDisabledReason = useMemo(() => {
+    if (!voiceEnabled) return 'Voice chat is disabled for this room.';
+    if (isDeadSpectator) return 'Spectator mode: voice & chat isolated from living players.';
+    return null;
+  }, [voiceEnabled, isDeadSpectator]);
 
   const myPlayer = useMemo(
     () => players.find((p) => p.uid === myUid) || null,
@@ -228,6 +243,10 @@ export function useGameMatchVoice({
 
   const teardownVoiceChannel = useCallback(() => {
     sessionEpochRef.current += 1;
+    if (renewTimerRef.current !== null) {
+      window.clearTimeout(renewTimerRef.current);
+      renewTimerRef.current = null;
+    }
     stopLocalMic();
 
     if (agoraClientRef.current) {
@@ -316,35 +335,70 @@ export function useGameMatchVoice({
 
   // Connect to the voice engine channel (channelId = matchId) when entering a match/lobby
   useEffect(() => {
-    if (!matchId || !myUid) {
+    if (!matchId || !myUid || !voiceEnabled || isDeadSpectator) {
       teardownVoiceChannel();
+      setIsConfigured(false);
+      setStatusMessage(
+        !matchId || !myUid
+          ? null
+          : !voiceEnabled
+            ? 'Voice chat disabled'
+            : 'Eliminated · Voice isolated'
+      );
       return;
     }
 
     let cancelled = false;
     const epoch = ++sessionEpochRef.current;
+    setIsConfigured(false);
     setStatusMessage(null);
+    window.dispatchEvent(new CustomEvent('rivo:game-voice-claim', { detail: { matchId } }));
 
-    const connectAgoraMatch = async (res: MatchVoiceTokenResponse) => {
+    const scheduleProactiveRenewal = (tokenRes: MatchVoiceTokenResponse, renewFn: (didExpire: boolean) => void) => {
+      if (renewTimerRef.current !== null) {
+        window.clearTimeout(renewTimerRef.current);
+        renewTimerRef.current = null;
+      }
+      if (!tokenRes.expiresAtMs) return;
+      const renewBeforeMs = Math.max(60, tokenRes.renewBeforeSec ?? VOICE_CONFIG.tokenRenewBeforeSec) * 1000;
+      const delayMs = Math.max(15_000, tokenRes.expiresAtMs - renewBeforeMs - Date.now());
+      renewTimerRef.current = window.setTimeout(() => {
+        if (cancelled || sessionEpochRef.current !== epoch) return;
+        renewFn(false);
+      }, delayMs);
+    };
+
+    const connectAgoraMatch = async (res: MatchVoiceTokenResponse): Promise<boolean> => {
       if (!res.appId || !res.token || !res.channelId) {
         setIsConfigured(false);
         setStatusMessage('Voice is not configured');
-        return;
+        return false;
       }
       const { default: AgoraRTC } = await import('agora-rtc-sdk-ng');
-      if (cancelled || sessionEpochRef.current !== epoch) return;
+      if (cancelled || sessionEpochRef.current !== epoch) return false;
 
       AgoraRTC.setLogLevel(3);
+      AgoraRTC.onAutoplayFailed = () => {
+        if (cancelled || sessionEpochRef.current !== epoch) return;
+        setStatusMessage('Tap anywhere to enable match voice audio.');
+      };
       const client = AgoraRTC.createClient({ mode: 'live', codec: 'vp8' });
       agoraClientRef.current = client;
       agoraChannelRef.current = res.channelId;
       agoraTokenPayloadRef.current = res;
       activeModeRef.current = 'agora';
 
-      await client.setClientRole('audience');
+      try {
+        await client.setClientRole('audience');
+      } catch (roleErr) {
+        client.removeAllListeners();
+        if (agoraClientRef.current === client) agoraClientRef.current = null;
+        if (activeModeRef.current === 'agora') activeModeRef.current = 'none';
+        throw roleErr;
+      }
       if (cancelled || sessionEpochRef.current !== epoch || agoraClientRef.current !== client) {
         client.removeAllListeners();
-        return;
+        return false;
       }
 
       const subscribeRemote = async (remoteUser: IAgoraRTCRemoteUser) => {
@@ -356,6 +410,29 @@ export function useGameMatchVoice({
           agoraRemoteUsersRef.current.set(uid, remoteUser);
           if (remoteUser.audioTrack) {
             remoteUser.audioTrack.setVolume(shouldHearPeer(uid) ? 100 : 0);
+            try {
+              const trackWithDevice = remoteUser.audioTrack as unknown as {
+                setPlaybackDevice?: (id: string) => Promise<void>;
+              };
+              if (
+                typeof AgoraRTC.getPlaybackDevices === 'function' &&
+                typeof trackWithDevice.setPlaybackDevice === 'function'
+              ) {
+                void AgoraRTC.getPlaybackDevices()
+                  .then((devices) => {
+                    const speaker =
+                      devices.find((d) => /speaker|loudspeaker|speakerphone/i.test(d.label)) ||
+                      devices.find((d) => d.deviceId === 'default') ||
+                      devices[0];
+                    if (speaker?.deviceId) {
+                      return trackWithDevice.setPlaybackDevice?.(speaker.deviceId);
+                    }
+                  })
+                  .catch(() => {});
+              }
+            } catch {
+              // Non-fatal
+            }
             try {
               remoteUser.audioTrack.play();
             } catch {
@@ -406,20 +483,55 @@ export function useGameMatchVoice({
         });
       });
 
-      client.on('token-privilege-will-expire', () => {
-        if (!matchIdRef.current || agoraClientRef.current !== client) return;
+      client.on('connection-state-change', (curState, _revState, reason) => {
+        if (cancelled || agoraClientRef.current !== client) return;
+        if (curState === 'RECONNECTING') {
+          setStatusMessage('Reconnecting voice...');
+        } else if (curState === 'CONNECTED') {
+          setStatusMessage(null);
+        } else if (curState === 'DISCONNECTED' && reason && reason !== 'LEAVE') {
+          setStatusMessage('Voice connection lost. Rejoining...');
+        }
+      });
+
+      const renewMatchToken = (didExpire: boolean) => {
+        if (!matchIdRef.current || agoraClientRef.current !== client || cancelled || sessionEpochRef.current !== epoch) return;
         void apiRequest<MatchVoiceTokenResponse>('/api/voice/token', {
           method: 'POST',
           body: { roomId: matchIdRef.current },
         })
-          .then((fresh) => {
-            if (fresh.configured && fresh.token && agoraClientRef.current === client) {
-              agoraTokenPayloadRef.current = fresh;
-              return client.renewToken(fresh.token);
+          .then(async (fresh) => {
+            if (cancelled || sessionEpochRef.current !== epoch || agoraClientRef.current !== client) return;
+            if (!fresh.configured || !fresh.token || !fresh.appId || !fresh.channelId) {
+              teardownVoiceChannel();
+              setIsConfigured(false);
+              setStatusMessage(fresh.error || 'Voice is not configured');
+              return;
+            }
+            agoraTokenPayloadRef.current = fresh;
+            if (!didExpire && client.connectionState === 'CONNECTED') {
+              await client.renewToken(fresh.token);
+              scheduleProactiveRenewal(fresh, renewMatchToken);
+            } else {
+              const wasMicLive = micOnRef.current && Boolean(agoraMicTrackRef.current);
+              teardownVoiceChannel();
+              const ok = await connectAgoraMatch(fresh);
+              if (ok) {
+                setIsConfigured(true);
+                setStatusMessage(
+                  wasMicLive ? 'Voice reconnected — tap Mic to resume speaking.' : null
+                );
+              }
             }
           })
-          .catch(() => {});
-      });
+          .catch((renewErr: any) => {
+            if (cancelled || sessionEpochRef.current !== epoch || agoraClientRef.current !== client) return;
+            setStatusMessage(renewErr?.message || 'Unable to renew voice token.');
+          });
+      };
+
+      client.on('token-privilege-will-expire', () => renewMatchToken(false));
+      client.on('token-privilege-did-expire', () => renewMatchToken(true));
 
       try {
         client.enableAudioVolumeIndicator();
@@ -444,25 +556,52 @@ export function useGameMatchVoice({
         setRemoteSpeakingMap(nextRemote);
       });
 
-      await client.join(res.appId, res.channelId, res.token, res.uid || myUid);
+      try {
+        await client.join(res.appId, res.channelId, res.token, res.uid || myUid);
+      } catch (joinErr) {
+        client.removeAllListeners();
+        await client.leave().catch(() => {});
+        if (agoraClientRef.current === client) agoraClientRef.current = null;
+        if (activeModeRef.current === 'agora') activeModeRef.current = 'none';
+        agoraChannelRef.current = null;
+        agoraTokenPayloadRef.current = null;
+        throw joinErr;
+      }
       if (cancelled || sessionEpochRef.current !== epoch || agoraClientRef.current !== client) {
         await client.leave().catch(() => {});
         client.removeAllListeners();
         if (agoraClientRef.current === client) agoraClientRef.current = null;
-        return;
+        return false;
       }
+
+      scheduleProactiveRenewal(res, renewMatchToken);
 
       for (const remoteUser of client.remoteUsers) {
         if (remoteUser.hasAudio) {
           void subscribeRemote(remoteUser);
         }
       }
+      return true;
     };
 
-    void apiRequest<MatchVoiceTokenResponse>('/api/voice/token', {
-      method: 'POST',
-      body: { roomId: matchId },
-    })
+    const fetchTokenWithRetry = async (attemptsLeft = 2): Promise<MatchVoiceTokenResponse> => {
+      try {
+        return await apiRequest<MatchVoiceTokenResponse>('/api/voice/token', {
+          method: 'POST',
+          body: { roomId: matchId },
+        });
+      } catch (err) {
+        if (attemptsLeft > 1 && !cancelled && sessionEpochRef.current === epoch) {
+          await new Promise((r) => window.setTimeout(r, 600));
+          if (!cancelled && sessionEpochRef.current === epoch) {
+            return fetchTokenWithRetry(attemptsLeft - 1);
+          }
+        }
+        throw err;
+      }
+    };
+
+    void fetchTokenWithRetry(2)
       .then(async (res) => {
         if (cancelled || sessionEpochRef.current !== epoch) return;
         if (!res.configured) {
@@ -470,15 +609,19 @@ export function useGameMatchVoice({
           setStatusMessage(res.error || 'Voice is not configured');
           return;
         }
-        setIsConfigured(true);
-        setStatusMessage(null);
         rivoSocket.send({ type: 'game_voice:join', matchId });
 
         if ((res.provider || VOICE_CONFIG.voiceProvider) === 'agora' && res.appId && res.token) {
           try {
-            await connectAgoraMatch(res);
+            const connected = await connectAgoraMatch(res);
+            if (cancelled || sessionEpochRef.current !== epoch) return;
+            if (connected) {
+              setIsConfigured(true);
+              setStatusMessage(null);
+            }
           } catch (err: any) {
             if (cancelled || sessionEpochRef.current !== epoch) return;
+            setIsConfigured(false);
             setStatusMessage(err?.message || 'Unable to connect voice channel.');
           }
         } else {
@@ -488,16 +631,68 @@ export function useGameMatchVoice({
             return;
           }
           activeModeRef.current = 'webrtc';
+          setIsConfigured(true);
+          setStatusMessage(null);
         }
       })
-      .catch(() => {
+      .catch(async (err: any) => {
         if (cancelled || sessionEpochRef.current !== epoch) return;
+        const httpStatus = Number(err?.status || err?.statusCode || 0);
+        if (httpStatus === 400 || httpStatus === 403 || httpStatus === 404) {
+          setIsConfigured(false);
+          setStatusMessage(err?.message || 'Voice is unavailable for this match.');
+          return;
+        }
+        // Check /api/health so transient API/match-sync errors don't falsely report "Voice is not configured"
+        try {
+          const health = await apiRequest<{ voiceConfigured?: boolean }>('/api/health');
+          if (cancelled || sessionEpochRef.current !== epoch) return;
+          if (health.voiceConfigured) {
+            setIsConfigured(false);
+            setStatusMessage(err?.message || 'Unable to connect game voice right now.');
+            return;
+          }
+        } catch {
+          // Keep status clear below
+        }
         setIsConfigured(false);
-        setStatusMessage('Voice is not configured');
+        setStatusMessage(err?.message || 'Voice is not configured');
       });
 
+    // Unlock remote audio playback on the user's first gesture inside the match
+    const unlockRemoteAudioOnGesture = () => {
+      for (const remoteUser of agoraRemoteUsersRef.current.values()) {
+        try {
+          remoteUser.audioTrack?.play();
+        } catch {
+          // ignore
+        }
+      }
+      for (const audioEl of remoteAudioRefs.current.values()) {
+        void audioEl.play().catch(() => {});
+      }
+      setStatusMessage((prev) =>
+        prev === 'Tap anywhere to enable match voice audio.' ? null : prev
+      );
+    };
+    window.addEventListener('pointerdown', unlockRemoteAudioOnGesture, { once: true, passive: true });
+    window.addEventListener('touchstart', unlockRemoteAudioOnGesture, { once: true, passive: true });
+
     const unsub = rivoSocket.subscribe(async (msg: any) => {
-      if (cancelled || msg.matchId !== matchId) return;
+      if (cancelled) return;
+      if (msg.type === 'ws:connected' && matchIdRef.current) {
+        rivoSocket.send({ type: 'game_voice:join', matchId: matchIdRef.current });
+        rivoSocket.send({
+          type: 'game_voice:state',
+          matchId: matchIdRef.current,
+          isMicLive: micOnRef.current,
+          isMicMuted: !micOnRef.current,
+          isSpeaking: false,
+          teamOnly: teamOnlyRef.current,
+        });
+        return;
+      }
+      if (msg.matchId !== matchId) return;
 
       if (msg.type === 'game_voice:state' && msg.peerUid) {
         peerTeamOnlyMapRef.current.set(msg.peerUid, Boolean(msg.teamOnly));
@@ -577,11 +772,23 @@ export function useGameMatchVoice({
 
     return () => {
       cancelled = true;
+      window.removeEventListener('pointerdown', unlockRemoteAudioOnGesture);
+      window.removeEventListener('touchstart', unlockRemoteAudioOnGesture);
       unsub();
       rivoSocket.send({ type: 'game_voice:leave', matchId });
       teardownVoiceChannel();
+      window.dispatchEvent(new CustomEvent('rivo:game-voice-release', { detail: { matchId } }));
     };
-  }, [matchId, myUid, getOrCreatePeer, shouldHearPeer, syncAllRemoteAudioVolumes, teardownVoiceChannel]);
+  }, [
+    matchId,
+    myUid,
+    voiceEnabled,
+    isDeadSpectator,
+    getOrCreatePeer,
+    shouldHearPeer,
+    syncAllRemoteAudioVolumes,
+    teardownVoiceChannel,
+  ]);
 
   // Update outgoing WebRTC tracks when toggling Team-only mode while mic is live
   useEffect(() => {
@@ -607,6 +814,11 @@ export function useGameMatchVoice({
 
   const toggleMic = useCallback(async () => {
     if (!matchId || !myUid) return;
+
+    if (voiceDisabledReason) {
+      setStatusMessage(voiceDisabledReason);
+      return;
+    }
 
     if (!isConfigured) {
       setStatusMessage('Voice is not configured');
@@ -667,10 +879,32 @@ export function useGameMatchVoice({
           setStatusMessage('Connecting voice channel, please try again in a moment.');
           return;
         }
+        // Unlock any remote audio tracks paused by autoplay policy on this user gesture
+        for (const remoteUser of agoraRemoteUsersRef.current.values()) {
+          try {
+            remoteUser.audioTrack?.play();
+          } catch {
+            // ignore
+          }
+        }
         const { default: AgoraRTC } = await import('agora-rtc-sdk-ng');
-        const tokenInfo = agoraTokenPayloadRef.current;
-        if (tokenInfo?.token) {
-          await client.renewToken(tokenInfo.token);
+        const currentTokenInfo = agoraTokenPayloadRef.current;
+        const tokenExpiringSoon =
+          !currentTokenInfo?.token ||
+          (typeof currentTokenInfo.expiresAtMs === 'number' &&
+            Date.now() >= currentTokenInfo.expiresAtMs - 90_000);
+        if (tokenExpiringSoon) {
+          const fresh = await apiRequest<MatchVoiceTokenResponse>('/api/voice/token', {
+            method: 'POST',
+            body: { roomId: matchId },
+          });
+          if (!fresh.configured || !fresh.token) {
+            setIsConfigured(false);
+            setStatusMessage(fresh.error || 'Voice is not configured');
+            return;
+          }
+          agoraTokenPayloadRef.current = fresh;
+          await client.renewToken(fresh.token);
         }
         await client.setClientRole('host');
         const track = await AgoraRTC.createMicrophoneAudioTrack({
@@ -678,7 +912,7 @@ export function useGameMatchVoice({
           ANS: true,
           AGC: true,
         });
-        if (agoraClientRef.current !== client) {
+        if (agoraClientRef.current !== client || client.connectionState !== 'CONNECTED') {
           track.stop();
           track.close();
           return;
@@ -822,7 +1056,22 @@ export function useGameMatchVoice({
   }, [matchId, myUid, isConfigured, getOrCreatePeer]);
 
   const toggleSpeaker = useCallback(() => {
-    setSpeakerMuted((prev) => !prev);
+    setSpeakerMuted((prev) => {
+      const next = !prev;
+      if (!next) {
+        for (const remoteUser of agoraRemoteUsersRef.current.values()) {
+          try {
+            remoteUser.audioTrack?.play();
+          } catch {
+            // ignore
+          }
+        }
+        for (const audioEl of remoteAudioRefs.current.values()) {
+          void audioEl.play().catch(() => {});
+        }
+      }
+      return next;
+    });
   }, []);
 
   const toggleTeamOnly = useCallback(() => {
@@ -848,6 +1097,16 @@ export function useGameMatchVoice({
       prev.includes(peerUid) ? prev.filter((id) => id !== peerUid) : [...prev, peerUid]
     );
   }, []);
+
+  const blockPlayer = useCallback(
+    async (targetUid: string) => {
+      await apiRequest(`/api/users/${encodeURIComponent(targetUid)}/block`, {
+        method: 'POST',
+      });
+      setMutedPeerUids((prev) => (prev.includes(targetUid) ? prev : [...prev, targetUid]));
+    },
+    []
+  );
 
   const reportPlayer = useCallback(
     async (targetUid: string, targetUsername: string, reason: string) => {
@@ -880,6 +1139,7 @@ export function useGameMatchVoice({
   return {
     isConfigured,
     statusMessage,
+    voiceDisabledReason,
     micOn,
     micPermissionGranted,
     speakerMuted,
@@ -892,5 +1152,6 @@ export function useGameMatchVoice({
     toggleTeamOnly,
     toggleMutePeer,
     reportPlayer,
+    blockPlayer,
   };
 }

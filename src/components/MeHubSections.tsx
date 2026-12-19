@@ -39,7 +39,7 @@ import { apiRequest } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { AvatarWithFrame, type AvatarFrameLayoutMetrics } from './AvatarWithFrame';
 import { RivoUsername } from './RivoBrand';
-import { RivoCharmBadge } from './RivoBadges';
+import { RivoCharmShowcase } from './RivoBadges';
 import { VipBadge } from './VipBadge';
 import { CollectibleMedalArt } from './CollectibleMedalArt';
 import { usePWAInstall } from './PWAComponents';
@@ -597,17 +597,19 @@ export function MeHubScreen({
                 )}
               </div>
 
-              {/* Charm Badge Image + Charm Count Pill */}
-              <div className="pt-0.5">
+              {/* Charm Badge + Centered Level + Compact Charm Count (Box-Free) */}
+              <div className="pt-1.5">
                 <button
                   type="button"
                   onClick={onOpenFullProfile}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#152133] border border-[#24364A] hover:border-[#FF6BAA]/50 transition-colors cursor-pointer"
+                  className="inline-flex items-center py-0.5 bg-transparent hover:opacity-90 active:scale-[0.98] transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F5C542]/60 rounded-lg"
                 >
-                  <RivoCharmBadge batch={charmLevel} tier={charmTier} size="xs" />
-                  <span className="text-[12px] font-mono-num font-bold text-white">
-                    {Math.max(0, Math.floor(charmPoints || 0)).toLocaleString()}
-                  </span>
+                  <RivoCharmShowcase
+                    charmLevel={charmLevel}
+                    charmPoints={charmPoints}
+                    charmTier={charmTier}
+                    variant="me"
+                  />
                 </button>
               </div>
             </div>

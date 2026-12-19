@@ -229,6 +229,8 @@ interface PortraitLudoBoardProps {
   myUid: string;
   isMyTurn: boolean;
   busy: boolean;
+  exitRule?: 'SIX_ONLY' | 'ONE_OR_SIX';
+  fastCaptureBonus?: boolean;
   onAction: (type: string, extra?: Record<string, unknown>) => Promise<void> | void;
 }
 
@@ -238,6 +240,8 @@ export function PortraitLudoBoard({
   myUid,
   isMyTurn,
   busy,
+  exitRule,
+  fastCaptureBonus,
   onAction,
 }: PortraitLudoBoardProps) {
   const [rollingAnim, setRollingAnim] = useState(false);
@@ -696,6 +700,20 @@ export function PortraitLudoBoard({
             <p className="text-[10px] text-slate-300/85 truncate">
               {ludo.lastAction || 'First player to bring all 4 tokens home wins.'}
             </p>
+            {(exitRule || fastCaptureBonus) && (
+              <div className="flex items-center gap-1 mt-0.5 flex-wrap">
+                {exitRule && (
+                  <span className="px-1.5 py-0.5 rounded bg-white/10 text-[9px] font-bold text-slate-200">
+                    Exit: {exitRule === 'ONE_OR_SIX' ? '1 or 6' : '6 Only'}
+                  </span>
+                )}
+                {fastCaptureBonus && (
+                  <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-[9px] font-bold text-emerald-200">
+                    Capture +Turn
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         </div>
 

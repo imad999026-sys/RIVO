@@ -31,6 +31,10 @@ export interface QuizStateView {
   lastSummary: string;
   winnerUid: string | null;
   answeredUids: string[];
+  streakByUid?: Record<string, number>;
+  category?: string;
+  difficulty?: string;
+  dailyChallenge?: boolean;
   myAnswer: {
     optionIndex: number;
     isCorrect: boolean;
@@ -40,6 +44,7 @@ export interface QuizStateView {
   currentQuestion: {
     id: string;
     category: string;
+    difficulty?: string;
     prompt: string;
     options: [string, string, string, string];
     correctIndex: number | null;
@@ -203,13 +208,28 @@ export function QuizBattleBoard({
       {/* Top Round + Timer + Prize HUD */}
       <div className="rounded-2xl bg-[#111A28] border border-[#24364A] p-3.5 space-y-2.5">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 flex-wrap">
             <span className="px-2.5 py-1 rounded-lg bg-purple-500/20 border border-purple-400/45 text-purple-200 text-xs font-extrabold font-mono-num">
               Round {quiz.currentRound + 1} / {quiz.totalRounds}
             </span>
             {q?.category && (
               <span className="px-2 py-1 rounded-lg bg-[#087FFF]/15 border border-[#38B6FF]/35 text-[#38B6FF] text-[11px] font-bold">
                 {q.category}
+              </span>
+            )}
+            {(q?.difficulty || quiz.difficulty) && (
+              <span className="px-2 py-1 rounded-lg bg-amber-500/15 border border-amber-400/35 text-amber-200 text-[10px] font-bold uppercase">
+                {q?.difficulty || quiz.difficulty}
+              </span>
+            )}
+            {quiz.dailyChallenge && (
+              <span className="px-2 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 text-[10px] font-bold">
+                Daily Challenge
+              </span>
+            )}
+            {(quiz.streakByUid?.[myUid] || 0) >= 2 && (
+              <span className="px-2 py-1 rounded-lg bg-orange-500/20 border border-orange-400/45 text-orange-200 text-[10px] font-extrabold">
+                🔥 {quiz.streakByUid?.[myUid]} Streak
               </span>
             )}
           </div>

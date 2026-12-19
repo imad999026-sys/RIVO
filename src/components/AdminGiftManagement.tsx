@@ -1375,7 +1375,7 @@ export function AdminGiftManagement({ adminRole }: { adminRole: AdminRole }) {
                       </p>
                     </div>
                     {tx.status !== 'REFUNDED' &&
-                      (adminRole === 'SUPER_ADMIN' || adminRole === 'FINANCE_ADMIN') && (
+                      (adminRole === 'SUPER_ADMIN' || adminRole === 'ADMIN' || adminRole === 'FINANCE_ADMIN') && (
                         <button
                           type="button"
                           disabled={busyId === tx.id}

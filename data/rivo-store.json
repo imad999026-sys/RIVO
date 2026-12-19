@@ -72,12 +72,12 @@
         "nrm_292519eb73a6",
         "nrm_f0b80454c74f"
       ],
-      "lastMeaningfulActivityAt": "2026-12-15T10:05:27.367Z",
+      "lastMeaningfulActivityAt": "2026-12-17T10:38:18.393Z",
       "welcomeBackAcknowledgedAt": null,
       "vipTitle": null,
       "adminRole": "SUPER_ADMIN",
       "createdAt": "2026-11-28T12:14:47.317Z",
-      "updatedAt": "2026-12-15T10:05:27.367Z",
+      "updatedAt": "2026-12-17T10:38:18.393Z",
       "earnedBatchTimestamps": {
         "role_super_admin": "2026-11-28T12:14:52.968Z",
         "vip_1_5": "2026-11-28T12:14:52.968Z",
@@ -91,15 +91,23 @@
         "vip_6_10": "2026-12-07T07:26:05.358Z",
         "spec_top_gifter": "2026-12-07T07:26:05.358Z",
         "spec_charm_king": "2026-12-07T07:26:05.358Z",
-        "ach_gold_king": "2026-12-07T08:21:19.156Z"
+        "ach_gold_king": "2026-12-07T08:21:19.156Z",
+        "spec_daily_star": "2026-12-17T09:21:40.246Z"
       },
       "dailyLogin": {
         "streakDay": 1,
-        "lastClaimDateIst": "2026-12-07",
+        "lastClaimDateIst": "2026-12-17",
         "claimedDays": [
           1
         ],
         "history": [
+          {
+            "dateIst": "2026-12-17",
+            "day": 1,
+            "coins": 10,
+            "bonusLabel": "Avatar Frame (1 Day)",
+            "claimedAt": "2026-12-17T09:11:05.436Z"
+          },
           {
             "dateIst": "2026-12-07",
             "day": 1,
@@ -151,7 +159,13 @@
           "giftCoinsTotal": 299,
           "tagLevel": 1,
           "wonAt": "2026-12-08T11:17:02.054Z",
-          "updatedAt": "2026-12-08T11:17:02.054Z"
+          "updatedAt": "2026-12-08T11:17:02.054Z",
+          "bondPoints": 29,
+          "giftBondPoints": 29,
+          "guardBondPoints": 0,
+          "giftCoinRemainder": 9,
+          "guardPointsToday": 0,
+          "guardDateKey": "2026-12-17"
         }
       ],
       "softRemovedBatches": [
@@ -190,11 +204,14 @@
       ],
       "chatBubbleId": "default",
       "privacyShowInGuardRankings": true,
-      "levelPoints": 2660,
+      "levelPoints": 2662,
       "levelCoinRemainder": 0,
       "authProvider": "google.com",
       "googleUserId": "117251791221483566363",
-      "userLevelPoints": 2660
+      "userLevelPoints": 2662,
+      "dailyTaskLevelPointsByDate": {
+        "2026-12-17": 2
+      }
     },
     "uYFLiG8BQKOBJitC5P5ltDNE3pm1": {
       "uid": "uYFLiG8BQKOBJitC5P5ltDNE3pm1",
@@ -265,7 +282,7 @@
       "vipTitle": null,
       "adminRole": null,
       "createdAt": "2026-12-05T04:06:22.294Z",
-      "updatedAt": "2026-12-10T12:40:41.656Z",
+      "updatedAt": "2026-12-08T11:17:02.054Z",
       "earnedBatchTimestamps": {
         "vip_1_5": "2026-12-05T04:06:49.787Z",
         "ach_shining_king": "2026-12-07T07:38:02.553Z",
@@ -292,7 +309,13 @@
           "giftCoinsTotal": 299,
           "tagLevel": 1,
           "wonAt": "2026-12-08T11:17:02.054Z",
-          "updatedAt": "2026-12-08T11:17:02.054Z"
+          "updatedAt": "2026-12-08T11:17:02.054Z",
+          "bondPoints": 29,
+          "giftBondPoints": 29,
+          "guardBondPoints": 0,
+          "giftCoinRemainder": 9,
+          "guardPointsToday": 0,
+          "guardDateKey": "2026-12-17"
         }
       ],
       "softRemovedBatches": [
@@ -330,1344 +353,15 @@
       "levelPoints": 560,
       "levelCoinRemainder": 0,
       "userLevelPoints": 560
-    },
-    "qa_sim_sender": {
-      "uid": "qa_sim_sender",
-      "rivoId": "RV-100423",
-      "email": "s@qa.test",
-      "username": "QASender",
-      "avatarUrl": "",
-      "avatarAssetId": null,
-      "coverImageUrl": "/src/assets/images/rivo_profile_cover_default_1795608069917.jpg",
-      "coverAssetId": null,
-      "bio": "New to RIVO. Connect. Play. Belong.",
-      "signature": "Connect. Play. Belong.",
-      "gender": "UNDISCLOSED",
-      "countryCode": "IN",
-      "countryName": "India",
-      "language": "en-IN",
-      "parentalControlEnabled": false,
-      "parentalPinHash": null,
-      "frameId": "default",
-      "nameColor": "#FFFFFF",
-      "backgroundId": "obsidian",
-      "entranceEffectId": "none",
-      "ownedCosmetics": [
-        "default",
-        "obsidian",
-        "none",
-        "vip_frame_1"
-      ],
-      "vipLevel": 1,
-      "vipPoints": 0,
-      "vipCoinRemainder": 0,
-      "vipStartedAt": null,
-      "vipExpiresAt": null,
-      "vipSubscriptionStatus": "NONE",
-      "vipActivePlanId": null,
-      "charmPoints": 0,
-      "charmReceived": 0,
-      "charmTier": "STAR",
-      "charmLevel": 1,
-      "guardPoints": 0,
-      "userLevel": 1,
-      "followersCount": 0,
-      "followingCount": 0,
-      "giftsReceivedCount": 0,
-      "achievements": [
-        "Verified RIVO Identity",
-        "VIP 1 Unlocked"
-      ],
-      "privacyAllowMessages": true,
-      "privacyShowRelationships": true,
-      "privacyShowMoments": true,
-      "privacyOnlineVisible": true,
-      "status": "ACTIVE",
-      "isOnline": true,
-      "activeMarriageId": null,
-      "ownedRingIds": [],
-      "recentRoomIds": [
-        "nrm_de83e2a1ab72",
-        "nrm_ce596798bd2b"
-      ],
-      "followedRoomIds": [],
-      "lastMeaningfulActivityAt": "2026-12-07T17:45:28.058Z",
-      "welcomeBackAcknowledgedAt": null,
-      "vipTitle": null,
-      "adminRole": null,
-      "createdAt": "2026-12-07T17:45:28.058Z",
-      "updatedAt": "2026-12-07T17:46:28.643Z",
-      "timedAchievementTags": {},
-      "earnedBatchTimestamps": {
-        "vip_1_5": "2026-12-10T12:13:27.835Z"
-      },
-      "chatBubbleId": "default",
-      "privacyShowInGuardRankings": true,
-      "levelPoints": 0,
-      "levelCoinRemainder": 0,
-      "userLevelPoints": 0
-    },
-    "qa_sim_receiver": {
-      "uid": "qa_sim_receiver",
-      "rivoId": "RV-100424",
-      "email": "r@qa.test",
-      "username": "QAReceiver",
-      "avatarUrl": "",
-      "avatarAssetId": null,
-      "coverImageUrl": "/src/assets/images/rivo_profile_cover_default_1795608069917.jpg",
-      "coverAssetId": null,
-      "bio": "New to RIVO. Connect. Play. Belong.",
-      "signature": "Connect. Play. Belong.",
-      "gender": "UNDISCLOSED",
-      "countryCode": "IN",
-      "countryName": "India",
-      "language": "en-IN",
-      "parentalControlEnabled": false,
-      "parentalPinHash": null,
-      "frameId": "default",
-      "nameColor": "#FFFFFF",
-      "backgroundId": "obsidian",
-      "entranceEffectId": "none",
-      "ownedCosmetics": [
-        "default",
-        "obsidian",
-        "none",
-        "vip_frame_1"
-      ],
-      "vipLevel": 1,
-      "vipPoints": 0,
-      "vipCoinRemainder": 0,
-      "vipStartedAt": null,
-      "vipExpiresAt": null,
-      "vipSubscriptionStatus": "NONE",
-      "vipActivePlanId": null,
-      "charmPoints": 0,
-      "charmReceived": 0,
-      "charmTier": "STAR",
-      "charmLevel": 1,
-      "guardPoints": 0,
-      "userLevel": 1,
-      "followersCount": 0,
-      "followingCount": 0,
-      "giftsReceivedCount": 0,
-      "achievements": [
-        "Verified RIVO Identity",
-        "VIP 1 Unlocked"
-      ],
-      "privacyAllowMessages": true,
-      "privacyShowRelationships": true,
-      "privacyShowMoments": true,
-      "privacyOnlineVisible": true,
-      "status": "ACTIVE",
-      "isOnline": true,
-      "activeMarriageId": null,
-      "ownedRingIds": [],
-      "recentRoomIds": [
-        "nrm_de83e2a1ab72",
-        "nrm_ce596798bd2b"
-      ],
-      "followedRoomIds": [],
-      "lastMeaningfulActivityAt": "2026-12-07T17:45:28.063Z",
-      "welcomeBackAcknowledgedAt": null,
-      "vipTitle": null,
-      "adminRole": null,
-      "createdAt": "2026-12-07T17:45:28.063Z",
-      "updatedAt": "2026-12-07T17:46:28.648Z",
-      "timedAchievementTags": {},
-      "chatBubbleId": "default",
-      "privacyShowInGuardRankings": true,
-      "levelPoints": 0,
-      "levelCoinRemainder": 0,
-      "userLevelPoints": 0
-    },
-    "uid_badge_new_qa_1797077790113": {
-      "uid": "uid_badge_new_qa_1797077790113",
-      "rivoId": "RV-100448",
-      "email": "uid_badge_new_qa_1797077790113@rivo.test",
-      "username": "FreshCollector",
-      "avatarUrl": "",
-      "avatarAssetId": null,
-      "coverImageUrl": "/src/assets/images/rivo_profile_cover_default_1795608069917.jpg",
-      "coverAssetId": null,
-      "bio": "New to RIVO. Connect. Play. Belong.",
-      "signature": "Connect. Play. Belong.",
-      "gender": "UNDISCLOSED",
-      "countryCode": "IN",
-      "countryName": "India",
-      "language": "en-IN",
-      "parentalControlEnabled": false,
-      "parentalPinHash": null,
-      "frameId": "default",
-      "nameColor": "#FFFFFF",
-      "backgroundId": "obsidian",
-      "entranceEffectId": "none",
-      "ownedCosmetics": [
-        "default",
-        "obsidian",
-        "none",
-        "vip_frame_1"
-      ],
-      "vipLevel": 1,
-      "vipPoints": 0,
-      "vipCoinRemainder": 0,
-      "vipStartedAt": null,
-      "vipExpiresAt": null,
-      "vipSubscriptionStatus": "NONE",
-      "vipActivePlanId": null,
-      "charmPoints": 0,
-      "charmReceived": 0,
-      "charmTier": "STAR",
-      "charmLevel": 1,
-      "guardPoints": 0,
-      "userLevel": 1,
-      "followersCount": 0,
-      "followingCount": 0,
-      "giftsReceivedCount": 0,
-      "achievements": [
-        "Verified RIVO Identity",
-        "VIP 1 Unlocked"
-      ],
-      "privacyAllowMessages": true,
-      "privacyShowRelationships": true,
-      "showCpInRooms": true,
-      "showTagsInRooms": true,
-      "roomLinkPreference": "CP",
-      "privacyShowMoments": true,
-      "privacyOnlineVisible": true,
-      "status": "ACTIVE",
-      "isOnline": true,
-      "activeMarriageId": null,
-      "ownedRingIds": [],
-      "recentRoomIds": [],
-      "followedRoomIds": [],
-      "lastMeaningfulActivityAt": "2026-12-12T12:16:30.113Z",
-      "welcomeBackAcknowledgedAt": null,
-      "vipTitle": null,
-      "adminRole": null,
-      "createdAt": "2026-12-12T12:16:30.113Z",
-      "updatedAt": "2026-12-12T12:16:30.113Z",
-      "timedAchievementTags": {},
-      "chatBubbleId": "default",
-      "privacyShowInGuardRankings": true,
-      "levelPoints": 0,
-      "levelCoinRemainder": 0,
-      "userLevelPoints": 0
-    },
-    "uid_badge_admin_qa_1797077790113": {
-      "uid": "uid_badge_admin_qa_1797077790113",
-      "rivoId": "RV-100449",
-      "email": "uid_badge_admin_qa_1797077790113@rivo.test",
-      "username": "AdminTester",
-      "avatarUrl": "",
-      "avatarAssetId": null,
-      "coverImageUrl": "/src/assets/images/rivo_profile_cover_default_1795608069917.jpg",
-      "coverAssetId": null,
-      "bio": "New to RIVO. Connect. Play. Belong.",
-      "signature": "Connect. Play. Belong.",
-      "gender": "UNDISCLOSED",
-      "countryCode": "IN",
-      "countryName": "India",
-      "language": "en-IN",
-      "parentalControlEnabled": false,
-      "parentalPinHash": null,
-      "frameId": "default",
-      "nameColor": "#FFFFFF",
-      "backgroundId": "obsidian",
-      "entranceEffectId": "none",
-      "ownedCosmetics": [
-        "default",
-        "obsidian",
-        "none",
-        "vip_frame_1"
-      ],
-      "vipLevel": 1,
-      "vipPoints": 0,
-      "vipCoinRemainder": 0,
-      "vipStartedAt": null,
-      "vipExpiresAt": null,
-      "vipSubscriptionStatus": "NONE",
-      "vipActivePlanId": null,
-      "charmPoints": 0,
-      "charmReceived": 0,
-      "charmTier": "STAR",
-      "charmLevel": 1,
-      "guardPoints": 0,
-      "userLevel": 1,
-      "followersCount": 0,
-      "followingCount": 0,
-      "giftsReceivedCount": 0,
-      "achievements": [
-        "Verified RIVO Identity",
-        "VIP 1 Unlocked"
-      ],
-      "privacyAllowMessages": true,
-      "privacyShowRelationships": true,
-      "showCpInRooms": true,
-      "showTagsInRooms": true,
-      "roomLinkPreference": "CP",
-      "privacyShowMoments": true,
-      "privacyOnlineVisible": true,
-      "status": "ACTIVE",
-      "isOnline": true,
-      "activeMarriageId": null,
-      "ownedRingIds": [],
-      "recentRoomIds": [],
-      "followedRoomIds": [],
-      "lastMeaningfulActivityAt": "2026-12-12T12:16:30.120Z",
-      "welcomeBackAcknowledgedAt": null,
-      "vipTitle": null,
-      "adminRole": "SUPER_ADMIN",
-      "createdAt": "2026-12-12T12:16:30.120Z",
-      "updatedAt": "2026-12-12T12:16:30.120Z",
-      "timedAchievementTags": {},
-      "chatBubbleId": "default",
-      "privacyShowInGuardRankings": true,
-      "levelPoints": 0,
-      "levelCoinRemainder": 0,
-      "userLevelPoints": 0
-    },
-    "uid_badge_new_qa_1797077813689": {
-      "uid": "uid_badge_new_qa_1797077813689",
-      "rivoId": "RV-100450",
-      "email": "uid_badge_new_qa_1797077813689@rivo.test",
-      "username": "FreshCollector",
-      "avatarUrl": "",
-      "avatarAssetId": null,
-      "coverImageUrl": "/src/assets/images/rivo_profile_cover_default_1795608069917.jpg",
-      "coverAssetId": null,
-      "bio": "New to RIVO. Connect. Play. Belong.",
-      "signature": "Connect. Play. Belong.",
-      "gender": "UNDISCLOSED",
-      "countryCode": "IN",
-      "countryName": "India",
-      "language": "en-IN",
-      "parentalControlEnabled": false,
-      "parentalPinHash": null,
-      "frameId": "default",
-      "nameColor": "#FFFFFF",
-      "backgroundId": "obsidian",
-      "entranceEffectId": "none",
-      "ownedCosmetics": [
-        "default",
-        "obsidian",
-        "none",
-        "vip_frame_1"
-      ],
-      "vipLevel": 1,
-      "vipPoints": 0,
-      "vipCoinRemainder": 0,
-      "vipStartedAt": null,
-      "vipExpiresAt": null,
-      "vipSubscriptionStatus": "NONE",
-      "vipActivePlanId": null,
-      "charmPoints": 0,
-      "charmReceived": 0,
-      "charmTier": "STAR",
-      "charmLevel": 1,
-      "guardPoints": 0,
-      "userLevel": 1,
-      "followersCount": 0,
-      "followingCount": 0,
-      "giftsReceivedCount": 0,
-      "achievements": [
-        "Verified RIVO Identity",
-        "VIP 1 Unlocked"
-      ],
-      "privacyAllowMessages": true,
-      "privacyShowRelationships": true,
-      "showCpInRooms": true,
-      "showTagsInRooms": true,
-      "roomLinkPreference": "CP",
-      "privacyShowMoments": true,
-      "privacyOnlineVisible": true,
-      "status": "ACTIVE",
-      "isOnline": true,
-      "activeMarriageId": null,
-      "ownedRingIds": [],
-      "recentRoomIds": [],
-      "followedRoomIds": [],
-      "lastMeaningfulActivityAt": "2026-12-12T12:16:53.689Z",
-      "welcomeBackAcknowledgedAt": null,
-      "vipTitle": null,
-      "adminRole": null,
-      "createdAt": "2026-12-12T12:16:53.689Z",
-      "updatedAt": "2026-12-12T12:16:53.689Z",
-      "timedAchievementTags": {},
-      "chatBubbleId": "default",
-      "privacyShowInGuardRankings": true,
-      "levelPoints": 0,
-      "levelCoinRemainder": 0,
-      "userLevelPoints": 0
-    },
-    "uid_badge_admin_qa_1797077813689": {
-      "uid": "uid_badge_admin_qa_1797077813689",
-      "rivoId": "RV-100451",
-      "email": "uid_badge_admin_qa_1797077813689@rivo.test",
-      "username": "AdminTester",
-      "avatarUrl": "",
-      "avatarAssetId": null,
-      "coverImageUrl": "/src/assets/images/rivo_profile_cover_default_1795608069917.jpg",
-      "coverAssetId": null,
-      "bio": "New to RIVO. Connect. Play. Belong.",
-      "signature": "Connect. Play. Belong.",
-      "gender": "UNDISCLOSED",
-      "countryCode": "IN",
-      "countryName": "India",
-      "language": "en-IN",
-      "parentalControlEnabled": false,
-      "parentalPinHash": null,
-      "frameId": "default",
-      "nameColor": "#FFFFFF",
-      "backgroundId": "obsidian",
-      "entranceEffectId": "none",
-      "ownedCosmetics": [
-        "default",
-        "obsidian",
-        "none",
-        "vip_frame_1"
-      ],
-      "vipLevel": 1,
-      "vipPoints": 0,
-      "vipCoinRemainder": 0,
-      "vipStartedAt": null,
-      "vipExpiresAt": null,
-      "vipSubscriptionStatus": "NONE",
-      "vipActivePlanId": null,
-      "charmPoints": 0,
-      "charmReceived": 0,
-      "charmTier": "STAR",
-      "charmLevel": 1,
-      "guardPoints": 0,
-      "userLevel": 1,
-      "followersCount": 0,
-      "followingCount": 0,
-      "giftsReceivedCount": 0,
-      "achievements": [
-        "Verified RIVO Identity",
-        "VIP 1 Unlocked"
-      ],
-      "privacyAllowMessages": true,
-      "privacyShowRelationships": true,
-      "showCpInRooms": true,
-      "showTagsInRooms": true,
-      "roomLinkPreference": "CP",
-      "privacyShowMoments": true,
-      "privacyOnlineVisible": true,
-      "status": "ACTIVE",
-      "isOnline": true,
-      "activeMarriageId": null,
-      "ownedRingIds": [],
-      "recentRoomIds": [],
-      "followedRoomIds": [],
-      "lastMeaningfulActivityAt": "2026-12-12T12:16:53.696Z",
-      "welcomeBackAcknowledgedAt": null,
-      "vipTitle": null,
-      "adminRole": "SUPER_ADMIN",
-      "createdAt": "2026-12-12T12:16:53.696Z",
-      "updatedAt": "2026-12-12T12:16:53.696Z",
-      "timedAchievementTags": {},
-      "chatBubbleId": "default",
-      "privacyShowInGuardRankings": true,
-      "levelPoints": 0,
-      "levelCoinRemainder": 0,
-      "userLevelPoints": 0
-    },
-    "qa_bubble_buyer_1797218346322": {
-      "uid": "qa_bubble_buyer_1797218346322",
-      "rivoId": "RV-100484",
-      "email": "qa_bubble_buyer_1797218346322@rivo.test",
-      "emailVerified": true,
-      "username": "BubbleBuyer",
-      "avatarUrl": "",
-      "avatarAssetId": null,
-      "coverImageUrl": "/assets/images/rivo_profile_cover_default_1795608069917.jpg",
-      "coverAssetId": null,
-      "bio": "New to RIVO. Connect. Play. Belong.",
-      "signature": "Connect. Play. Belong.",
-      "gender": "UNDISCLOSED",
-      "countryCode": "IN",
-      "countryName": "India",
-      "language": "en-IN",
-      "parentalControlEnabled": false,
-      "parentalPinHash": null,
-      "frameId": "default",
-      "nameColor": "#FFFFFF",
-      "backgroundId": "obsidian",
-      "entranceEffectId": "none",
-      "ownedCosmetics": [
-        "default",
-        "obsidian",
-        "none",
-        "vip_frame_1"
-      ],
-      "vipLevel": 1,
-      "vipPoints": 0,
-      "vipCoinRemainder": 0,
-      "vipStartedAt": null,
-      "vipExpiresAt": null,
-      "vipSubscriptionStatus": "NONE",
-      "vipActivePlanId": null,
-      "charmPoints": 0,
-      "charmReceived": 0,
-      "charmTier": "STAR",
-      "charmLevel": 1,
-      "guardPoints": 0,
-      "userLevel": 1,
-      "followersCount": 0,
-      "followingCount": 0,
-      "giftsReceivedCount": 0,
-      "achievements": [
-        "Verified RIVO Identity",
-        "VIP 1 Unlocked"
-      ],
-      "privacyAllowMessages": true,
-      "privacyShowRelationships": true,
-      "showCpInRooms": true,
-      "showTagsInRooms": true,
-      "roomLinkPreference": "CP",
-      "privacyShowMoments": true,
-      "privacyOnlineVisible": true,
-      "status": "ACTIVE",
-      "isOnline": true,
-      "activeMarriageId": null,
-      "ownedRingIds": [],
-      "recentRoomIds": [],
-      "followedRoomIds": [],
-      "lastMeaningfulActivityAt": "2026-12-14T03:19:06.322Z",
-      "welcomeBackAcknowledgedAt": null,
-      "vipTitle": null,
-      "adminRole": null,
-      "createdAt": "2026-12-14T03:19:06.322Z",
-      "updatedAt": "2026-07-05T12:00:00.000Z",
-      "chatBubbleId": "default",
-      "timedAchievementTags": {},
-      "privacyShowInGuardRankings": true,
-      "levelPoints": 0,
-      "levelCoinRemainder": 0,
-      "userLevelPoints": 0
-    },
-    "qa_vip4_1797218346499": {
-      "uid": "qa_vip4_1797218346499",
-      "rivoId": "RV-100485",
-      "email": "qa_vip4_1797218346499@rivo.test",
-      "emailVerified": true,
-      "username": "VipFour",
-      "avatarUrl": "",
-      "avatarAssetId": null,
-      "coverImageUrl": "/assets/images/rivo_profile_cover_default_1795608069917.jpg",
-      "coverAssetId": null,
-      "bio": "New to RIVO. Connect. Play. Belong.",
-      "signature": "Connect. Play. Belong.",
-      "gender": "UNDISCLOSED",
-      "countryCode": "IN",
-      "countryName": "India",
-      "language": "en-IN",
-      "parentalControlEnabled": false,
-      "parentalPinHash": null,
-      "frameId": "default",
-      "nameColor": "#FFFFFF",
-      "backgroundId": "obsidian",
-      "entranceEffectId": "none",
-      "ownedCosmetics": [
-        "default",
-        "obsidian",
-        "none",
-        "vip_frame_1"
-      ],
-      "vipLevel": 1,
-      "vipPoints": 0,
-      "vipCoinRemainder": 0,
-      "vipStartedAt": null,
-      "vipExpiresAt": "2026-07-11T12:00:00.000Z",
-      "vipSubscriptionStatus": "EXPIRED",
-      "vipActivePlanId": null,
-      "charmPoints": 0,
-      "charmReceived": 0,
-      "charmTier": "STAR",
-      "charmLevel": 1,
-      "guardPoints": 0,
-      "userLevel": 1,
-      "followersCount": 0,
-      "followingCount": 0,
-      "giftsReceivedCount": 0,
-      "achievements": [
-        "Verified RIVO Identity",
-        "VIP 1 Unlocked"
-      ],
-      "privacyAllowMessages": true,
-      "privacyShowRelationships": true,
-      "showCpInRooms": true,
-      "showTagsInRooms": true,
-      "roomLinkPreference": "CP",
-      "privacyShowMoments": true,
-      "privacyOnlineVisible": true,
-      "status": "ACTIVE",
-      "isOnline": true,
-      "activeMarriageId": null,
-      "ownedRingIds": [],
-      "recentRoomIds": [],
-      "followedRoomIds": [],
-      "lastMeaningfulActivityAt": "2026-12-14T03:19:06.499Z",
-      "welcomeBackAcknowledgedAt": null,
-      "vipTitle": null,
-      "adminRole": null,
-      "createdAt": "2026-12-14T03:19:06.499Z",
-      "updatedAt": "2026-12-14T03:19:06.499Z",
-      "chatBubbleId": "default",
-      "timedAchievementTags": {},
-      "privacyShowInGuardRankings": true,
-      "levelPoints": 0,
-      "levelCoinRemainder": 0,
-      "userLevelPoints": 0
-    },
-    "qa_vip5_1797218346509": {
-      "uid": "qa_vip5_1797218346509",
-      "rivoId": "RV-100486",
-      "email": "qa_vip5_1797218346509@rivo.test",
-      "emailVerified": true,
-      "username": "VipFive",
-      "avatarUrl": "",
-      "avatarAssetId": null,
-      "coverImageUrl": "/assets/images/rivo_profile_cover_default_1795608069917.jpg",
-      "coverAssetId": null,
-      "bio": "New to RIVO. Connect. Play. Belong.",
-      "signature": "Connect. Play. Belong.",
-      "gender": "UNDISCLOSED",
-      "countryCode": "IN",
-      "countryName": "India",
-      "language": "en-IN",
-      "parentalControlEnabled": false,
-      "parentalPinHash": null,
-      "frameId": "default",
-      "nameColor": "#FFFFFF",
-      "backgroundId": "obsidian",
-      "entranceEffectId": "none",
-      "ownedCosmetics": [
-        "default",
-        "obsidian",
-        "none",
-        "vip_frame_1"
-      ],
-      "vipLevel": 1,
-      "vipPoints": 0,
-      "vipCoinRemainder": 0,
-      "vipStartedAt": null,
-      "vipExpiresAt": "2026-07-11T12:00:00.000Z",
-      "vipSubscriptionStatus": "EXPIRED",
-      "vipActivePlanId": null,
-      "charmPoints": 0,
-      "charmReceived": 0,
-      "charmTier": "STAR",
-      "charmLevel": 1,
-      "guardPoints": 0,
-      "userLevel": 1,
-      "followersCount": 0,
-      "followingCount": 0,
-      "giftsReceivedCount": 0,
-      "achievements": [
-        "Verified RIVO Identity",
-        "VIP 1 Unlocked"
-      ],
-      "privacyAllowMessages": true,
-      "privacyShowRelationships": true,
-      "showCpInRooms": true,
-      "showTagsInRooms": true,
-      "roomLinkPreference": "CP",
-      "privacyShowMoments": true,
-      "privacyOnlineVisible": true,
-      "status": "ACTIVE",
-      "isOnline": true,
-      "activeMarriageId": null,
-      "ownedRingIds": [],
-      "recentRoomIds": [],
-      "followedRoomIds": [],
-      "lastMeaningfulActivityAt": "2026-12-14T03:19:06.509Z",
-      "welcomeBackAcknowledgedAt": null,
-      "vipTitle": null,
-      "adminRole": null,
-      "createdAt": "2026-12-14T03:19:06.509Z",
-      "updatedAt": "2026-07-01T12:00:00.000Z",
-      "chatBubbleId": "default",
-      "timedAchievementTags": {},
-      "privacyShowInGuardRankings": true,
-      "levelPoints": 0,
-      "levelCoinRemainder": 0,
-      "userLevelPoints": 0
-    },
-    "qa_event_winner_1797218346591": {
-      "uid": "qa_event_winner_1797218346591",
-      "rivoId": "RV-100487",
-      "email": "qa_event_winner_1797218346591@rivo.test",
-      "emailVerified": true,
-      "username": "EventWinner",
-      "avatarUrl": "",
-      "avatarAssetId": null,
-      "coverImageUrl": "/assets/images/rivo_profile_cover_default_1795608069917.jpg",
-      "coverAssetId": null,
-      "bio": "New to RIVO. Connect. Play. Belong.",
-      "signature": "Connect. Play. Belong.",
-      "gender": "UNDISCLOSED",
-      "countryCode": "IN",
-      "countryName": "India",
-      "language": "en-IN",
-      "parentalControlEnabled": false,
-      "parentalPinHash": null,
-      "frameId": "default",
-      "nameColor": "#FFFFFF",
-      "backgroundId": "obsidian",
-      "entranceEffectId": "none",
-      "ownedCosmetics": [
-        "default",
-        "obsidian",
-        "none",
-        "vip_frame_1"
-      ],
-      "vipLevel": 1,
-      "vipPoints": 0,
-      "vipCoinRemainder": 0,
-      "vipStartedAt": null,
-      "vipExpiresAt": null,
-      "vipSubscriptionStatus": "NONE",
-      "vipActivePlanId": null,
-      "charmPoints": 0,
-      "charmReceived": 0,
-      "charmTier": "STAR",
-      "charmLevel": 1,
-      "guardPoints": 0,
-      "userLevel": 1,
-      "followersCount": 0,
-      "followingCount": 0,
-      "giftsReceivedCount": 0,
-      "achievements": [
-        "Verified RIVO Identity",
-        "VIP 1 Unlocked"
-      ],
-      "privacyAllowMessages": true,
-      "privacyShowRelationships": true,
-      "showCpInRooms": true,
-      "showTagsInRooms": true,
-      "roomLinkPreference": "CP",
-      "privacyShowMoments": true,
-      "privacyOnlineVisible": true,
-      "status": "ACTIVE",
-      "isOnline": true,
-      "activeMarriageId": null,
-      "ownedRingIds": [],
-      "recentRoomIds": [],
-      "followedRoomIds": [],
-      "lastMeaningfulActivityAt": "2026-12-14T03:19:06.591Z",
-      "welcomeBackAcknowledgedAt": null,
-      "vipTitle": null,
-      "adminRole": null,
-      "createdAt": "2026-12-14T03:19:06.591Z",
-      "updatedAt": "2026-07-01T12:00:01.000Z",
-      "chatBubbleId": "bubble_14",
-      "timedAchievementTags": {},
-      "privacyShowInGuardRankings": true,
-      "levelPoints": 0,
-      "levelCoinRemainder": 0,
-      "userLevelPoints": 0
-    },
-    "qa_bubble_buyer_1797218461199": {
-      "uid": "qa_bubble_buyer_1797218461199",
-      "rivoId": "RV-100488",
-      "email": "qa_bubble_buyer_1797218461199@rivo.test",
-      "emailVerified": true,
-      "username": "BubbleBuyer",
-      "avatarUrl": "",
-      "avatarAssetId": null,
-      "coverImageUrl": "/assets/images/rivo_profile_cover_default_1795608069917.jpg",
-      "coverAssetId": null,
-      "bio": "New to RIVO. Connect. Play. Belong.",
-      "signature": "Connect. Play. Belong.",
-      "gender": "UNDISCLOSED",
-      "countryCode": "IN",
-      "countryName": "India",
-      "language": "en-IN",
-      "parentalControlEnabled": false,
-      "parentalPinHash": null,
-      "frameId": "default",
-      "nameColor": "#FFFFFF",
-      "backgroundId": "obsidian",
-      "entranceEffectId": "none",
-      "ownedCosmetics": [
-        "default",
-        "obsidian",
-        "none",
-        "vip_frame_1"
-      ],
-      "vipLevel": 1,
-      "vipPoints": 0,
-      "vipCoinRemainder": 0,
-      "vipStartedAt": null,
-      "vipExpiresAt": null,
-      "vipSubscriptionStatus": "NONE",
-      "vipActivePlanId": null,
-      "charmPoints": 0,
-      "charmReceived": 0,
-      "charmTier": "STAR",
-      "charmLevel": 1,
-      "guardPoints": 0,
-      "userLevel": 1,
-      "followersCount": 0,
-      "followingCount": 0,
-      "giftsReceivedCount": 0,
-      "achievements": [
-        "Verified RIVO Identity",
-        "VIP 1 Unlocked"
-      ],
-      "privacyAllowMessages": true,
-      "privacyShowRelationships": true,
-      "showCpInRooms": true,
-      "showTagsInRooms": true,
-      "roomLinkPreference": "CP",
-      "privacyShowMoments": true,
-      "privacyOnlineVisible": true,
-      "status": "ACTIVE",
-      "isOnline": true,
-      "activeMarriageId": null,
-      "ownedRingIds": [],
-      "recentRoomIds": [],
-      "followedRoomIds": [],
-      "lastMeaningfulActivityAt": "2026-12-14T03:21:01.199Z",
-      "welcomeBackAcknowledgedAt": null,
-      "vipTitle": null,
-      "adminRole": null,
-      "createdAt": "2026-12-14T03:21:01.199Z",
-      "updatedAt": "2026-07-05T12:00:00.000Z",
-      "chatBubbleId": "default",
-      "timedAchievementTags": {},
-      "privacyShowInGuardRankings": true,
-      "levelPoints": 0,
-      "levelCoinRemainder": 0,
-      "userLevelPoints": 0
-    },
-    "qa_vip4_1797218461321": {
-      "uid": "qa_vip4_1797218461321",
-      "rivoId": "RV-100489",
-      "email": "qa_vip4_1797218461321@rivo.test",
-      "emailVerified": true,
-      "username": "VipFour",
-      "avatarUrl": "",
-      "avatarAssetId": null,
-      "coverImageUrl": "/assets/images/rivo_profile_cover_default_1795608069917.jpg",
-      "coverAssetId": null,
-      "bio": "New to RIVO. Connect. Play. Belong.",
-      "signature": "Connect. Play. Belong.",
-      "gender": "UNDISCLOSED",
-      "countryCode": "IN",
-      "countryName": "India",
-      "language": "en-IN",
-      "parentalControlEnabled": false,
-      "parentalPinHash": null,
-      "frameId": "default",
-      "nameColor": "#FFFFFF",
-      "backgroundId": "obsidian",
-      "entranceEffectId": "none",
-      "ownedCosmetics": [
-        "default",
-        "obsidian",
-        "none",
-        "vip_frame_1"
-      ],
-      "vipLevel": 1,
-      "vipPoints": 0,
-      "vipCoinRemainder": 0,
-      "vipStartedAt": null,
-      "vipExpiresAt": "2026-07-11T12:00:00.000Z",
-      "vipSubscriptionStatus": "EXPIRED",
-      "vipActivePlanId": null,
-      "charmPoints": 0,
-      "charmReceived": 0,
-      "charmTier": "STAR",
-      "charmLevel": 1,
-      "guardPoints": 0,
-      "userLevel": 1,
-      "followersCount": 0,
-      "followingCount": 0,
-      "giftsReceivedCount": 0,
-      "achievements": [
-        "Verified RIVO Identity",
-        "VIP 1 Unlocked"
-      ],
-      "privacyAllowMessages": true,
-      "privacyShowRelationships": true,
-      "showCpInRooms": true,
-      "showTagsInRooms": true,
-      "roomLinkPreference": "CP",
-      "privacyShowMoments": true,
-      "privacyOnlineVisible": true,
-      "status": "ACTIVE",
-      "isOnline": true,
-      "activeMarriageId": null,
-      "ownedRingIds": [],
-      "recentRoomIds": [],
-      "followedRoomIds": [],
-      "lastMeaningfulActivityAt": "2026-12-14T03:21:01.321Z",
-      "welcomeBackAcknowledgedAt": null,
-      "vipTitle": null,
-      "adminRole": null,
-      "createdAt": "2026-12-14T03:21:01.321Z",
-      "updatedAt": "2026-12-14T03:21:01.321Z",
-      "chatBubbleId": "default",
-      "timedAchievementTags": {},
-      "privacyShowInGuardRankings": true,
-      "levelPoints": 0,
-      "levelCoinRemainder": 0,
-      "userLevelPoints": 0
-    },
-    "qa_vip5_1797218461393": {
-      "uid": "qa_vip5_1797218461393",
-      "rivoId": "RV-100490",
-      "email": "qa_vip5_1797218461393@rivo.test",
-      "emailVerified": true,
-      "username": "VipFive",
-      "avatarUrl": "",
-      "avatarAssetId": null,
-      "coverImageUrl": "/assets/images/rivo_profile_cover_default_1795608069917.jpg",
-      "coverAssetId": null,
-      "bio": "New to RIVO. Connect. Play. Belong.",
-      "signature": "Connect. Play. Belong.",
-      "gender": "UNDISCLOSED",
-      "countryCode": "IN",
-      "countryName": "India",
-      "language": "en-IN",
-      "parentalControlEnabled": false,
-      "parentalPinHash": null,
-      "frameId": "default",
-      "nameColor": "#FFFFFF",
-      "backgroundId": "obsidian",
-      "entranceEffectId": "none",
-      "ownedCosmetics": [
-        "default",
-        "obsidian",
-        "none",
-        "vip_frame_1"
-      ],
-      "vipLevel": 1,
-      "vipPoints": 0,
-      "vipCoinRemainder": 0,
-      "vipStartedAt": null,
-      "vipExpiresAt": "2026-07-11T12:00:00.000Z",
-      "vipSubscriptionStatus": "EXPIRED",
-      "vipActivePlanId": null,
-      "charmPoints": 0,
-      "charmReceived": 0,
-      "charmTier": "STAR",
-      "charmLevel": 1,
-      "guardPoints": 0,
-      "userLevel": 1,
-      "followersCount": 0,
-      "followingCount": 0,
-      "giftsReceivedCount": 0,
-      "achievements": [
-        "Verified RIVO Identity",
-        "VIP 1 Unlocked"
-      ],
-      "privacyAllowMessages": true,
-      "privacyShowRelationships": true,
-      "showCpInRooms": true,
-      "showTagsInRooms": true,
-      "roomLinkPreference": "CP",
-      "privacyShowMoments": true,
-      "privacyOnlineVisible": true,
-      "status": "ACTIVE",
-      "isOnline": true,
-      "activeMarriageId": null,
-      "ownedRingIds": [],
-      "recentRoomIds": [],
-      "followedRoomIds": [],
-      "lastMeaningfulActivityAt": "2026-12-14T03:21:01.393Z",
-      "welcomeBackAcknowledgedAt": null,
-      "vipTitle": null,
-      "adminRole": null,
-      "createdAt": "2026-12-14T03:21:01.393Z",
-      "updatedAt": "2026-07-01T12:00:00.000Z",
-      "chatBubbleId": "default",
-      "timedAchievementTags": {},
-      "privacyShowInGuardRankings": true,
-      "levelPoints": 0,
-      "levelCoinRemainder": 0,
-      "userLevelPoints": 0
-    },
-    "qa_event_winner_1797218461414": {
-      "uid": "qa_event_winner_1797218461414",
-      "rivoId": "RV-100491",
-      "email": "qa_event_winner_1797218461414@rivo.test",
-      "emailVerified": true,
-      "username": "EventWinner",
-      "avatarUrl": "",
-      "avatarAssetId": null,
-      "coverImageUrl": "/assets/images/rivo_profile_cover_default_1795608069917.jpg",
-      "coverAssetId": null,
-      "bio": "New to RIVO. Connect. Play. Belong.",
-      "signature": "Connect. Play. Belong.",
-      "gender": "UNDISCLOSED",
-      "countryCode": "IN",
-      "countryName": "India",
-      "language": "en-IN",
-      "parentalControlEnabled": false,
-      "parentalPinHash": null,
-      "frameId": "default",
-      "nameColor": "#FFFFFF",
-      "backgroundId": "obsidian",
-      "entranceEffectId": "none",
-      "ownedCosmetics": [
-        "default",
-        "obsidian",
-        "none",
-        "vip_frame_1"
-      ],
-      "vipLevel": 1,
-      "vipPoints": 0,
-      "vipCoinRemainder": 0,
-      "vipStartedAt": null,
-      "vipExpiresAt": null,
-      "vipSubscriptionStatus": "NONE",
-      "vipActivePlanId": null,
-      "charmPoints": 0,
-      "charmReceived": 0,
-      "charmTier": "STAR",
-      "charmLevel": 1,
-      "guardPoints": 0,
-      "userLevel": 1,
-      "followersCount": 0,
-      "followingCount": 0,
-      "giftsReceivedCount": 0,
-      "achievements": [
-        "Verified RIVO Identity",
-        "VIP 1 Unlocked"
-      ],
-      "privacyAllowMessages": true,
-      "privacyShowRelationships": true,
-      "showCpInRooms": true,
-      "showTagsInRooms": true,
-      "roomLinkPreference": "CP",
-      "privacyShowMoments": true,
-      "privacyOnlineVisible": true,
-      "status": "ACTIVE",
-      "isOnline": true,
-      "activeMarriageId": null,
-      "ownedRingIds": [],
-      "recentRoomIds": [],
-      "followedRoomIds": [],
-      "lastMeaningfulActivityAt": "2026-12-14T03:21:01.414Z",
-      "welcomeBackAcknowledgedAt": null,
-      "vipTitle": null,
-      "adminRole": null,
-      "createdAt": "2026-12-14T03:21:01.414Z",
-      "updatedAt": "2026-07-01T12:00:01.000Z",
-      "chatBubbleId": "bubble_14",
-      "timedAchievementTags": {},
-      "privacyShowInGuardRankings": true,
-      "levelPoints": 0,
-      "levelCoinRemainder": 0,
-      "userLevelPoints": 0
-    },
-    "qa_bubble_buyer_1797218526592": {
-      "uid": "qa_bubble_buyer_1797218526592",
-      "rivoId": "RV-100492",
-      "email": "qa_bubble_buyer_1797218526592@rivo.test",
-      "emailVerified": true,
-      "username": "BubbleBuyer",
-      "avatarUrl": "",
-      "avatarAssetId": null,
-      "coverImageUrl": "/assets/images/rivo_profile_cover_default_1795608069917.jpg",
-      "coverAssetId": null,
-      "bio": "New to RIVO. Connect. Play. Belong.",
-      "signature": "Connect. Play. Belong.",
-      "gender": "UNDISCLOSED",
-      "countryCode": "IN",
-      "countryName": "India",
-      "language": "en-IN",
-      "parentalControlEnabled": false,
-      "parentalPinHash": null,
-      "frameId": "default",
-      "nameColor": "#FFFFFF",
-      "backgroundId": "obsidian",
-      "entranceEffectId": "none",
-      "ownedCosmetics": [
-        "default",
-        "obsidian",
-        "none",
-        "vip_frame_1"
-      ],
-      "vipLevel": 1,
-      "vipPoints": 0,
-      "vipCoinRemainder": 0,
-      "vipStartedAt": null,
-      "vipExpiresAt": null,
-      "vipSubscriptionStatus": "NONE",
-      "vipActivePlanId": null,
-      "charmPoints": 0,
-      "charmReceived": 0,
-      "charmTier": "STAR",
-      "charmLevel": 1,
-      "guardPoints": 0,
-      "userLevel": 1,
-      "followersCount": 0,
-      "followingCount": 0,
-      "giftsReceivedCount": 0,
-      "achievements": [
-        "Verified RIVO Identity",
-        "VIP 1 Unlocked"
-      ],
-      "privacyAllowMessages": true,
-      "privacyShowRelationships": true,
-      "showCpInRooms": true,
-      "showTagsInRooms": true,
-      "roomLinkPreference": "CP",
-      "privacyShowMoments": true,
-      "privacyOnlineVisible": true,
-      "status": "ACTIVE",
-      "isOnline": true,
-      "activeMarriageId": null,
-      "ownedRingIds": [],
-      "recentRoomIds": [],
-      "followedRoomIds": [],
-      "lastMeaningfulActivityAt": "2026-12-14T03:22:06.592Z",
-      "welcomeBackAcknowledgedAt": null,
-      "vipTitle": null,
-      "adminRole": null,
-      "createdAt": "2026-12-14T03:22:06.592Z",
-      "updatedAt": "2026-07-05T12:00:00.000Z",
-      "chatBubbleId": "default",
-      "timedAchievementTags": {},
-      "privacyShowInGuardRankings": true,
-      "levelPoints": 0,
-      "levelCoinRemainder": 0,
-      "userLevelPoints": 0
-    },
-    "qa_vip4_1797218526714": {
-      "uid": "qa_vip4_1797218526714",
-      "rivoId": "RV-100493",
-      "email": "qa_vip4_1797218526714@rivo.test",
-      "emailVerified": true,
-      "username": "VipFour",
-      "avatarUrl": "",
-      "avatarAssetId": null,
-      "coverImageUrl": "/assets/images/rivo_profile_cover_default_1795608069917.jpg",
-      "coverAssetId": null,
-      "bio": "New to RIVO. Connect. Play. Belong.",
-      "signature": "Connect. Play. Belong.",
-      "gender": "UNDISCLOSED",
-      "countryCode": "IN",
-      "countryName": "India",
-      "language": "en-IN",
-      "parentalControlEnabled": false,
-      "parentalPinHash": null,
-      "frameId": "default",
-      "nameColor": "#FFFFFF",
-      "backgroundId": "obsidian",
-      "entranceEffectId": "none",
-      "ownedCosmetics": [
-        "default",
-        "obsidian",
-        "none",
-        "vip_frame_1"
-      ],
-      "vipLevel": 1,
-      "vipPoints": 0,
-      "vipCoinRemainder": 0,
-      "vipStartedAt": null,
-      "vipExpiresAt": "2026-07-11T12:00:00.000Z",
-      "vipSubscriptionStatus": "EXPIRED",
-      "vipActivePlanId": null,
-      "charmPoints": 0,
-      "charmReceived": 0,
-      "charmTier": "STAR",
-      "charmLevel": 1,
-      "guardPoints": 0,
-      "userLevel": 1,
-      "followersCount": 0,
-      "followingCount": 0,
-      "giftsReceivedCount": 0,
-      "achievements": [
-        "Verified RIVO Identity",
-        "VIP 1 Unlocked"
-      ],
-      "privacyAllowMessages": true,
-      "privacyShowRelationships": true,
-      "showCpInRooms": true,
-      "showTagsInRooms": true,
-      "roomLinkPreference": "CP",
-      "privacyShowMoments": true,
-      "privacyOnlineVisible": true,
-      "status": "ACTIVE",
-      "isOnline": true,
-      "activeMarriageId": null,
-      "ownedRingIds": [],
-      "recentRoomIds": [],
-      "followedRoomIds": [],
-      "lastMeaningfulActivityAt": "2026-12-14T03:22:06.714Z",
-      "welcomeBackAcknowledgedAt": null,
-      "vipTitle": null,
-      "adminRole": null,
-      "createdAt": "2026-12-14T03:22:06.714Z",
-      "updatedAt": "2026-12-14T03:22:06.714Z",
-      "chatBubbleId": "default",
-      "timedAchievementTags": {},
-      "privacyShowInGuardRankings": true,
-      "levelPoints": 0,
-      "levelCoinRemainder": 0,
-      "userLevelPoints": 0
-    },
-    "qa_vip5_1797218526719": {
-      "uid": "qa_vip5_1797218526719",
-      "rivoId": "RV-100494",
-      "email": "qa_vip5_1797218526719@rivo.test",
-      "emailVerified": true,
-      "username": "VipFive",
-      "avatarUrl": "",
-      "avatarAssetId": null,
-      "coverImageUrl": "/assets/images/rivo_profile_cover_default_1795608069917.jpg",
-      "coverAssetId": null,
-      "bio": "New to RIVO. Connect. Play. Belong.",
-      "signature": "Connect. Play. Belong.",
-      "gender": "UNDISCLOSED",
-      "countryCode": "IN",
-      "countryName": "India",
-      "language": "en-IN",
-      "parentalControlEnabled": false,
-      "parentalPinHash": null,
-      "frameId": "default",
-      "nameColor": "#FFFFFF",
-      "backgroundId": "obsidian",
-      "entranceEffectId": "none",
-      "ownedCosmetics": [
-        "default",
-        "obsidian",
-        "none",
-        "vip_frame_1"
-      ],
-      "vipLevel": 1,
-      "vipPoints": 0,
-      "vipCoinRemainder": 0,
-      "vipStartedAt": null,
-      "vipExpiresAt": "2026-07-11T12:00:00.000Z",
-      "vipSubscriptionStatus": "EXPIRED",
-      "vipActivePlanId": null,
-      "charmPoints": 0,
-      "charmReceived": 0,
-      "charmTier": "STAR",
-      "charmLevel": 1,
-      "guardPoints": 0,
-      "userLevel": 1,
-      "followersCount": 0,
-      "followingCount": 0,
-      "giftsReceivedCount": 0,
-      "achievements": [
-        "Verified RIVO Identity",
-        "VIP 1 Unlocked"
-      ],
-      "privacyAllowMessages": true,
-      "privacyShowRelationships": true,
-      "showCpInRooms": true,
-      "showTagsInRooms": true,
-      "roomLinkPreference": "CP",
-      "privacyShowMoments": true,
-      "privacyOnlineVisible": true,
-      "status": "ACTIVE",
-      "isOnline": true,
-      "activeMarriageId": null,
-      "ownedRingIds": [],
-      "recentRoomIds": [],
-      "followedRoomIds": [],
-      "lastMeaningfulActivityAt": "2026-12-14T03:22:06.719Z",
-      "welcomeBackAcknowledgedAt": null,
-      "vipTitle": null,
-      "adminRole": null,
-      "createdAt": "2026-12-14T03:22:06.719Z",
-      "updatedAt": "2026-07-01T12:00:00.000Z",
-      "chatBubbleId": "default",
-      "timedAchievementTags": {},
-      "privacyShowInGuardRankings": true,
-      "levelPoints": 0,
-      "levelCoinRemainder": 0,
-      "userLevelPoints": 0
-    },
-    "qa_event_winner_1797218526802": {
-      "uid": "qa_event_winner_1797218526802",
-      "rivoId": "RV-100495",
-      "email": "qa_event_winner_1797218526802@rivo.test",
-      "emailVerified": true,
-      "username": "EventWinner",
-      "avatarUrl": "",
-      "avatarAssetId": null,
-      "coverImageUrl": "/assets/images/rivo_profile_cover_default_1795608069917.jpg",
-      "coverAssetId": null,
-      "bio": "New to RIVO. Connect. Play. Belong.",
-      "signature": "Connect. Play. Belong.",
-      "gender": "UNDISCLOSED",
-      "countryCode": "IN",
-      "countryName": "India",
-      "language": "en-IN",
-      "parentalControlEnabled": false,
-      "parentalPinHash": null,
-      "frameId": "default",
-      "nameColor": "#FFFFFF",
-      "backgroundId": "obsidian",
-      "entranceEffectId": "none",
-      "ownedCosmetics": [
-        "default",
-        "obsidian",
-        "none",
-        "vip_frame_1"
-      ],
-      "vipLevel": 1,
-      "vipPoints": 0,
-      "vipCoinRemainder": 0,
-      "vipStartedAt": null,
-      "vipExpiresAt": null,
-      "vipSubscriptionStatus": "NONE",
-      "vipActivePlanId": null,
-      "charmPoints": 0,
-      "charmReceived": 0,
-      "charmTier": "STAR",
-      "charmLevel": 1,
-      "guardPoints": 0,
-      "userLevel": 1,
-      "followersCount": 0,
-      "followingCount": 0,
-      "giftsReceivedCount": 0,
-      "achievements": [
-        "Verified RIVO Identity",
-        "VIP 1 Unlocked"
-      ],
-      "privacyAllowMessages": true,
-      "privacyShowRelationships": true,
-      "showCpInRooms": true,
-      "showTagsInRooms": true,
-      "roomLinkPreference": "CP",
-      "privacyShowMoments": true,
-      "privacyOnlineVisible": true,
-      "status": "ACTIVE",
-      "isOnline": true,
-      "activeMarriageId": null,
-      "ownedRingIds": [],
-      "recentRoomIds": [],
-      "followedRoomIds": [],
-      "lastMeaningfulActivityAt": "2026-12-14T03:22:06.802Z",
-      "welcomeBackAcknowledgedAt": null,
-      "vipTitle": null,
-      "adminRole": null,
-      "createdAt": "2026-12-14T03:22:06.802Z",
-      "updatedAt": "2026-07-01T12:00:01.000Z",
-      "chatBubbleId": "bubble_14",
-      "timedAchievementTags": {},
-      "privacyShowInGuardRankings": true,
-      "levelPoints": 0,
-      "levelCoinRemainder": 0,
-      "userLevelPoints": 0
     }
   },
   "wallets": {
     "hL0KyeZSqIM7NBcenKsui5CjM5i2": {
       "uid": "hL0KyeZSqIM7NBcenKsui5CjM5i2",
-      "balance": 6800,
+      "balance": 6810,
       "totalRecharged": 2480000,
       "totalSpent": 5058819,
-      "updatedAt": "2026-12-11T13:13:33.694Z",
+      "updatedAt": "2026-12-17T09:11:05.436Z",
       "coinsBalance": 5000
     },
     "uYFLiG8BQKOBJitC5P5ltDNE3pm1": {
@@ -1685,20 +379,6 @@
       "totalSpent": 0,
       "updatedAt": "2026-12-07T07:06:11.540Z"
     },
-    "qa_sim_sender": {
-      "uid": "qa_sim_sender",
-      "balance": 0,
-      "totalRecharged": 0,
-      "totalSpent": 0,
-      "updatedAt": "2026-12-07T17:45:28.058Z"
-    },
-    "qa_sim_receiver": {
-      "uid": "qa_sim_receiver",
-      "balance": 0,
-      "totalRecharged": 0,
-      "totalSpent": 0,
-      "updatedAt": "2026-12-07T17:45:28.063Z"
-    },
     "bot_groom_37cf278c78fe_1": {
       "uid": "bot_groom_37cf278c78fe_1",
       "balance": 0,
@@ -1706,120 +386,27 @@
       "totalSpent": 0,
       "updatedAt": "2026-12-10T12:07:39.246Z"
     },
-    "uid_badge_new_qa_1797077790113": {
-      "uid": "uid_badge_new_qa_1797077790113",
-      "balance": 190,
-      "totalRecharged": 0,
-      "totalSpent": 0,
-      "updatedAt": "2026-12-12T12:16:30.151Z"
-    },
-    "uid_badge_admin_qa_1797077790113": {
-      "uid": "uid_badge_admin_qa_1797077790113",
+    "bot_groom_e6b10135bb0a_4": {
+      "uid": "bot_groom_e6b10135bb0a_4",
       "balance": 0,
       "totalRecharged": 0,
       "totalSpent": 0,
-      "updatedAt": "2026-12-12T12:16:30.120Z"
-    },
-    "uid_badge_new_qa_1797077813689": {
-      "uid": "uid_badge_new_qa_1797077813689",
-      "balance": 210,
-      "totalRecharged": 0,
-      "totalSpent": 0,
-      "updatedAt": "2026-12-15T12:16:53.740Z"
-    },
-    "uid_badge_admin_qa_1797077813689": {
-      "uid": "uid_badge_admin_qa_1797077813689",
-      "balance": 0,
-      "totalRecharged": 0,
-      "totalSpent": 0,
-      "updatedAt": "2026-12-12T12:16:53.696Z"
-    },
-    "qa_bubble_buyer_1797218346322": {
-      "uid": "qa_bubble_buyer_1797218346322",
-      "balance": 1900,
-      "totalRecharged": 0,
-      "totalSpent": 3100,
-      "updatedAt": "2026-07-05T12:00:00.000Z"
-    },
-    "qa_vip4_1797218346499": {
-      "uid": "qa_vip4_1797218346499",
-      "balance": 0,
-      "totalRecharged": 0,
-      "totalSpent": 0,
-      "updatedAt": "2026-12-14T03:19:06.499Z"
-    },
-    "qa_vip5_1797218346509": {
-      "uid": "qa_vip5_1797218346509",
-      "balance": 0,
-      "totalRecharged": 0,
-      "totalSpent": 0,
-      "updatedAt": "2026-12-14T03:19:06.509Z"
-    },
-    "qa_event_winner_1797218346591": {
-      "uid": "qa_event_winner_1797218346591",
-      "balance": 0,
-      "totalRecharged": 0,
-      "totalSpent": 0,
-      "updatedAt": "2026-12-14T03:19:06.591Z"
-    },
-    "qa_bubble_buyer_1797218461199": {
-      "uid": "qa_bubble_buyer_1797218461199",
-      "balance": 1900,
-      "totalRecharged": 0,
-      "totalSpent": 3100,
-      "updatedAt": "2026-07-05T12:00:00.000Z"
-    },
-    "qa_vip4_1797218461321": {
-      "uid": "qa_vip4_1797218461321",
-      "balance": 0,
-      "totalRecharged": 0,
-      "totalSpent": 0,
-      "updatedAt": "2026-12-14T03:21:01.321Z"
-    },
-    "qa_vip5_1797218461393": {
-      "uid": "qa_vip5_1797218461393",
-      "balance": 0,
-      "totalRecharged": 0,
-      "totalSpent": 0,
-      "updatedAt": "2026-12-14T03:21:01.393Z"
-    },
-    "qa_event_winner_1797218461414": {
-      "uid": "qa_event_winner_1797218461414",
-      "balance": 0,
-      "totalRecharged": 0,
-      "totalSpent": 0,
-      "updatedAt": "2026-12-14T03:21:01.414Z"
-    },
-    "qa_bubble_buyer_1797218526592": {
-      "uid": "qa_bubble_buyer_1797218526592",
-      "balance": 1900,
-      "totalRecharged": 0,
-      "totalSpent": 3100,
-      "updatedAt": "2026-07-05T12:00:00.000Z"
-    },
-    "qa_vip4_1797218526714": {
-      "uid": "qa_vip4_1797218526714",
-      "balance": 0,
-      "totalRecharged": 0,
-      "totalSpent": 0,
-      "updatedAt": "2026-12-14T03:22:06.714Z"
-    },
-    "qa_vip5_1797218526719": {
-      "uid": "qa_vip5_1797218526719",
-      "balance": 0,
-      "totalRecharged": 0,
-      "totalSpent": 0,
-      "updatedAt": "2026-12-14T03:22:06.719Z"
-    },
-    "qa_event_winner_1797218526802": {
-      "uid": "qa_event_winner_1797218526802",
-      "balance": 0,
-      "totalRecharged": 0,
-      "totalSpent": 0,
-      "updatedAt": "2026-12-14T03:22:06.802Z"
+      "updatedAt": "2026-12-17T09:14:56.849Z"
     }
   },
   "walletTransactions": [
+    {
+      "id": "tx_free_85bd7bf8011c",
+      "uid": "hL0KyeZSqIM7NBcenKsui5CjM5i2",
+      "type": "TASK_REWARD",
+      "amount": 10,
+      "balanceBefore": 6800,
+      "balanceAfter": 6810,
+      "idempotencyKey": "dl_hL0KyeZSqIM7NBcenKsui5CjM5i2_2026-12-17",
+      "referenceId": "daily_login_2026-12-17_day1",
+      "description": "Daily Login Day 1: +10 RIVO Coins",
+      "createdAt": "2026-12-17T09:11:05.436Z"
+    },
     {
       "id": "tx_bbl_df9d51e2b20e",
       "uid": "qa_bubble_buyer_1797218526592",
@@ -5570,6 +4157,17 @@
   ],
   "coinLedger": [
     {
+      "id": "led_512f959342ae",
+      "userId": "hL0KyeZSqIM7NBcenKsui5CjM5i2",
+      "amount": 10,
+      "balanceAfter": 6810,
+      "type": "TASK_REWARD",
+      "source": "daily_login_day_1",
+      "reference": "daily_login_2026-12-17_day1",
+      "description": "Daily Login Day 1: +10 RIVO Coins",
+      "time": "2026-12-17T09:11:05.436Z"
+    },
+    {
       "id": "led_b5d0507a68d8",
       "userId": "qa_bubble_buyer_1797218526592",
       "amount": -1800,
@@ -8183,6 +6781,26 @@
     }
   ],
   "officialMessages": [
+    {
+      "id": "off_3385a302ae26",
+      "userId": "hL0KyeZSqIM7NBcenKsui5CjM5i2",
+      "title": "Avatar Frame Expired",
+      "body": "Your Avatar Frame \"Ocean Wave Crest\" has expired and was automatically unequipped. You can renew it anytime in Shop > Frames.",
+      "category": "SYSTEM",
+      "read": false,
+      "referenceId": "exp_frm:frame_ocean_wave:2026-12-18T09:11:05.436Z",
+      "createdAt": "2026-12-18T11:23:53.019Z"
+    },
+    {
+      "id": "off_a077cc2bce21",
+      "userId": "hL0KyeZSqIM7NBcenKsui5CjM5i2",
+      "title": "Daily Login Day 1 Claimed",
+      "body": "You received 10 RIVO Coins and Avatar Frame (1 Day). Come back tomorrow after 12:00 AM IST to continue your streak!",
+      "category": "SYSTEM",
+      "read": true,
+      "referenceId": "daily_login_2026-12-17_day1",
+      "createdAt": "2026-12-17T09:11:05.438Z"
+    },
     {
       "id": "off_2a2658879b12",
       "userId": "uYFLiG8BQKOBJitC5P5ltDNE3pm1",
@@ -16807,6 +15425,44 @@
       "targetId": "hL0KyeZSqIM7NBcenKsui5CjM5i2",
       "details": {
         "policy": "latest_wins",
+        "previousDevice": "Windows PC · Chrome",
+        "previousSession": "sess_f...4603",
+        "newDevice": "Windows PC · Chrome",
+        "newSession": "sess_1...6ae6",
+        "country": "Approximate location unavailable",
+        "ipHash": "7b81ce268e74072f"
+      },
+      "id": "aud_efc4249c06859fcc",
+      "createdAt": "2026-12-17T10:26:03.222Z"
+    },
+    {
+      "actorUid": "hL0KyeZSqIM7NBcenKsui5CjM5i2",
+      "actorEmail": "i43644464@gmail.com",
+      "actorRole": "SUPER_ADMIN",
+      "action": "AUTH_SESSION_TAKEOVER",
+      "targetType": "AUTH_SESSION",
+      "targetId": "hL0KyeZSqIM7NBcenKsui5CjM5i2",
+      "details": {
+        "policy": "latest_wins",
+        "previousDevice": "Android Phone · Chrome",
+        "previousSession": "sess_f...9fbc",
+        "newDevice": "Windows PC · Chrome",
+        "newSession": "sess_f...4603",
+        "country": "Approximate location unavailable",
+        "ipHash": "7b81ce268e74072f"
+      },
+      "id": "aud_9ee82083773881e3",
+      "createdAt": "2026-12-17T09:10:36.501Z"
+    },
+    {
+      "actorUid": "hL0KyeZSqIM7NBcenKsui5CjM5i2",
+      "actorEmail": "i43644464@gmail.com",
+      "actorRole": "SUPER_ADMIN",
+      "action": "AUTH_SESSION_TAKEOVER",
+      "targetType": "AUTH_SESSION",
+      "targetId": "hL0KyeZSqIM7NBcenKsui5CjM5i2",
+      "details": {
+        "policy": "latest_wins",
         "previousDevice": "Android Phone · Chrome",
         "previousSession": "sess_b...676f",
         "newDevice": "Android Phone · Chrome",
@@ -18168,23 +16824,53 @@
         "uid": "qa_agora_owner_1797434573182",
         "metAtMs": 1797434573354
       }
+    ],
+    "qa_agora_spk2_1797504594549": [
+      {
+        "uid": "qa_agora_lst_1797504594549",
+        "metAtMs": 1797504594584
+      },
+      {
+        "uid": "qa_agora_owner_1797504594549",
+        "metAtMs": 1797504594571
+      }
+    ],
+    "qa_agora_owner_1797504594549": [
+      {
+        "uid": "qa_agora_lst_1797504594549",
+        "metAtMs": 1797504594584
+      },
+      {
+        "uid": "qa_agora_spk2_1797504594549",
+        "metAtMs": 1797504594571
+      }
+    ],
+    "qa_agora_lst_1797504594549": [
+      {
+        "uid": "qa_agora_spk2_1797504594549",
+        "metAtMs": 1797504594584
+      },
+      {
+        "uid": "qa_agora_owner_1797504594549",
+        "metAtMs": 1797504594584
+      }
     ]
   },
   "userSessions": {
     "hL0KyeZSqIM7NBcenKsui5CjM5i2": {
       "uid": "hL0KyeZSqIM7NBcenKsui5CjM5i2",
-      "activeSessionId": "sess_f9ce820844b21ce529403a1d.19a29a05.tq2yuk.45baa70aeede9fbc",
-      "activeDeviceId": "4aeeb30f842dd0a2723ceb9af647d395",
-      "deviceLabel": "Android Phone · Chrome",
-      "deviceModel": "Android Phone",
+      "activeSessionId": "sess_186129744f7389784be0547e.19a29a05.tq6qbf.093ebc2773a76ae6",
+      "activeDeviceId": "5616094ea7fe6282ea343be619cd5af5",
+      "deviceLabel": "Windows PC · Chrome",
+      "deviceModel": "Windows PC",
       "browser": "Chrome",
-      "isMobile": true,
+      "isMobile": false,
       "country": "Approximate location unavailable",
-      "ipHash": "36f8112c4e7eae48",
-      "issuedAtMs": 1797327596410,
-      "lastActiveAtMs": 1797329127356,
-      "revokedBeforeTokenIatSec": 1797327595,
-      "updatedAt": "2026-12-15T10:04:33.545Z"
+      "ipHash": "7b81ce268e74072f",
+      "issuedAtMs": 1797503163221,
+      "lastActiveAtMs": 1797504554294,
+      "revokedBeforeTokenIatSec": 1797503162,
+      "updatedAt": "2026-12-17T10:49:14.294Z"
     }
   },
   "globalGiftNotifications": [],
@@ -18294,7 +16980,8 @@
       "daily_checkin:2026-12-02": "2026-12-02T17:49:56.992Z",
       "daily_checkin:2026-12-04": "2026-12-04T02:26:08.632Z",
       "send_gift:2026-12-07": "2026-12-07T07:37:15.048Z",
-      "send_message:2026-12-07": "2026-12-07T07:37:17.821Z"
+      "send_message:2026-12-07": "2026-12-07T07:37:17.821Z",
+      "play_game:2026-12-17": "2026-12-17T09:21:27.121Z"
     },
     "uYFLiG8BQKOBJitC5P5ltDNE3pm1": {
       "daily_checkin:2026-12-05": "2026-12-05T04:07:47.056Z",
@@ -18345,7 +17032,7 @@
   },
   "dailyActivity": {
     "hL0KyeZSqIM7NBcenKsui5CjM5i2": {
-      "dayKey": "2026-12-16",
+      "dayKey": "2026-12-19",
       "roomsJoined": 0,
       "roomsFollowed": 0,
       "gamesPlayed": 0,
@@ -18354,7 +17041,7 @@
       "roomMinutes": 0
     },
     "uYFLiG8BQKOBJitC5P5ltDNE3pm1": {
-      "dayKey": "2026-12-16",
+      "dayKey": "2026-12-19",
       "roomsJoined": 0,
       "roomsFollowed": 0,
       "gamesPlayed": 0,
@@ -18398,6 +17085,12 @@
           "badge_tier_level_climber_t1": 20,
           "badge_tier_charm_collector_t1": 20,
           "badge_tier_charm_collector_t2": 20
+        }
+      },
+      "2026-12-17": {
+        "total": 10,
+        "sources": {
+          "daily_login_day_1": 10
         }
       }
     },
@@ -18599,6 +17292,29 @@
     }
   ],
   "bffBreakRequests": [],
+  "bffBonds": {
+    "hL0KyeZSqIM7NBcenKsui5CjM5i2__uYFLiG8BQKOBJitC5P5ltDNE3pm1": {
+      "pairKey": "hL0KyeZSqIM7NBcenKsui5CjM5i2__uYFLiG8BQKOBJitC5P5ltDNE3pm1",
+      "uidA": "hL0KyeZSqIM7NBcenKsui5CjM5i2",
+      "uidB": "uYFLiG8BQKOBJitC5P5ltDNE3pm1",
+      "tagId": "confident",
+      "tagLabel": "Confidant",
+      "bondPoints": 29,
+      "giftBondPoints": 29,
+      "guardBondPoints": 0,
+      "giftCoinsTotal": 299,
+      "giftCoinRemainder": 9,
+      "level": 1,
+      "guardDateKey": "2026-12-19",
+      "guardPointsToday": 0,
+      "guardAccumulatedSec": 0,
+      "guardLastHeartbeatAtMs": null,
+      "guardLastIntervalAwardedCount": 0,
+      "createdAt": "2026-12-08T11:17:02.054Z",
+      "updatedAt": "2026-12-08T11:17:02.054Z"
+    }
+  },
+  "bffBondActivity": [],
   "weddings": {},
   "divorces": [],
   "coupleGifts": [],
@@ -19537,6 +18253,14 @@
   "roomExpHistory": [],
   "userLevelHistory": [
     {
+      "id": "ulh_25f852897a59",
+      "uid": "hL0KyeZSqIM7NBcenKsui5CjM5i2",
+      "deltaExp": 2,
+      "deltaLevels": 0,
+      "source": "TASK",
+      "createdAt": "2026-12-17T09:21:27.121Z"
+    },
+    {
       "id": "ulvl_648a61441d",
       "uid": "u_fam_owner_qa_1797090660870",
       "deltaExp": 25,
@@ -19859,6 +18583,19 @@
     }
   ],
   "levelPointsLedger": [
+    {
+      "id": "lpt_eadcfb0a9ce6",
+      "uid": "hL0KyeZSqIM7NBcenKsui5CjM5i2",
+      "source": "DAILY_TASK",
+      "deltaPoints": 2,
+      "pointsBefore": 2660,
+      "pointsAfter": 2662,
+      "levelBefore": 20,
+      "levelAfter": 20,
+      "referenceId": "play_game:2026-12-17",
+      "description": "Earned +2 bonus level pt(s) from daily task \"play_game\" (2/10 today)",
+      "createdAt": "2026-12-17T09:21:27.121Z"
+    },
     {
       "id": "lpt_mig2_fab61b09ab",
       "uid": "uYFLiG8BQKOBJitC5P5ltDNE3pm1",
@@ -20647,7 +19384,15 @@
     ]
   },
   "userOwnedFrames": {
-    "hL0KyeZSqIM7NBcenKsui5CjM5i2": []
+    "hL0KyeZSqIM7NBcenKsui5CjM5i2": [
+      {
+        "frameId": "frame_ocean_wave",
+        "purchasedAt": "2026-12-17T09:11:05.436Z",
+        "expiresAt": "2026-12-18T09:11:05.436Z",
+        "totalPurchases": 1,
+        "expiryNotified": true
+      }
+    ]
   },
   "userOwnedChatBubbles": {
     "qa_bubble_buyer_1797218346322": [],
@@ -20737,48 +19482,122 @@
         "entryFeeCoins": 0,
         "winningPrizeCoins": 0,
         "enabled": true,
-        "label": "Friendly Match (Free)"
+        "label": "Friendly Match (Free)",
+        "id": "mode_free"
       },
       {
         "entryFeeCoins": 10,
         "winningPrizeCoins": 50,
         "enabled": true,
-        "label": "10 Coins → Win 50"
+        "label": "10 Coins → Win 50",
+        "id": "mode_10"
       },
       {
         "entryFeeCoins": 25,
         "winningPrizeCoins": 100,
         "enabled": true,
-        "label": "25 Coins → Win 100"
+        "label": "25 Coins → Win 100",
+        "id": "mode_25"
       },
       {
         "entryFeeCoins": 50,
         "winningPrizeCoins": 200,
         "enabled": true,
-        "label": "50 Coins → Win 200"
+        "label": "50 Coins → Win 200",
+        "id": "mode_50"
       },
       {
         "entryFeeCoins": 100,
         "winningPrizeCoins": 400,
         "enabled": true,
-        "label": "100 Coins → Win 400"
+        "label": "100 Coins → Win 400",
+        "id": "mode_100"
       },
       {
         "entryFeeCoins": 250,
         "winningPrizeCoins": 1000,
         "enabled": true,
-        "label": "250 Coins → Win 1,000"
+        "label": "250 Coins → Win 1,000",
+        "id": "mode_250"
       },
       {
         "entryFeeCoins": 500,
         "winningPrizeCoins": 2000,
         "enabled": true,
-        "label": "500 Coins → Win 2,000"
+        "label": "500 Coins → Win 2,000",
+        "id": "mode_500"
       }
     ],
     "platformRewardPoolBalance": 250000,
     "minPlayers": 2,
     "maxPlayers": 4,
+    "voiceChatGlobalEnabled": true,
+    "gameRules": {
+      "space_traitor": {
+        "enabled": true,
+        "minPlayers": 4,
+        "maxPlayers": 10,
+        "turnTimeoutSec": 30,
+        "offlineForfeitSec": 30,
+        "pauseAllowed": true
+      },
+      "ludo_royale": {
+        "enabled": true,
+        "minPlayers": 2,
+        "maxPlayers": 4,
+        "turnTimeoutSec": 15,
+        "offlineForfeitSec": 30,
+        "pauseAllowed": true
+      },
+      "quiz_battle": {
+        "enabled": true,
+        "minPlayers": 2,
+        "maxPlayers": 4,
+        "turnTimeoutSec": 15,
+        "offlineForfeitSec": 30,
+        "pauseAllowed": true
+      },
+      "carrom_adda": {
+        "enabled": true,
+        "minPlayers": 2,
+        "maxPlayers": 4,
+        "turnTimeoutSec": 30,
+        "offlineForfeitSec": 30,
+        "pauseAllowed": true
+      },
+      "pool_8ball": {
+        "enabled": true,
+        "minPlayers": 2,
+        "maxPlayers": 2,
+        "turnTimeoutSec": 30,
+        "offlineForfeitSec": 30,
+        "pauseAllowed": true
+      },
+      "chess_duel": {
+        "enabled": true,
+        "minPlayers": 2,
+        "maxPlayers": 2,
+        "turnTimeoutSec": 45,
+        "offlineForfeitSec": 30,
+        "pauseAllowed": true
+      },
+      "lucky_fishing": {
+        "enabled": true,
+        "minPlayers": 2,
+        "maxPlayers": 4,
+        "turnTimeoutSec": 30,
+        "offlineForfeitSec": 30,
+        "pauseAllowed": true
+      },
+      "kart_smash": {
+        "enabled": true,
+        "minPlayers": 2,
+        "maxPlayers": 6,
+        "turnTimeoutSec": 30,
+        "offlineForfeitSec": 30,
+        "pauseAllowed": true
+      }
+    },
     "updatedBy": null,
     "updatedAt": null
   },
@@ -21360,7 +20179,8 @@
       },
       "voiceActiveDays": [],
       "loginActiveDays": [
-        "2026-12-15"
+        "2026-12-15",
+        "2026-12-17"
       ],
       "momentsPostedCount": 0,
       "friendsCountSync": 0,
@@ -21380,7 +20200,7 @@
           "message": "You lit up Gift Giver, Tier 1"
         }
       ],
-      "lastEvaluatedAt": "2026-12-15T10:05:23.929Z"
+      "lastEvaluatedAt": "2026-12-17T10:38:16.676Z"
     },
     "uYFLiG8BQKOBJitC5P5ltDNE3pm1": {
       "litTiers": {
@@ -21488,7 +20308,7 @@
           "message": "You lit up Gift Giver, Tier 1"
         }
       ],
-      "lastEvaluatedAt": "2026-12-15T09:34:26.227Z"
+      "lastEvaluatedAt": "2026-12-17T09:02:26.244Z"
     },
     "qa_sim_sender": {
       "litTiers": {},
@@ -21498,7 +20318,7 @@
       "friendsCountSync": 0,
       "eventBadges": [],
       "unseenLightingEvents": [],
-      "lastEvaluatedAt": "2026-12-15T09:34:26.227Z"
+      "lastEvaluatedAt": "2026-12-17T09:02:26.244Z"
     },
     "qa_sim_receiver": {
       "litTiers": {},
@@ -21508,7 +20328,7 @@
       "friendsCountSync": 0,
       "eventBadges": [],
       "unseenLightingEvents": [],
-      "lastEvaluatedAt": "2026-12-15T09:34:26.227Z"
+      "lastEvaluatedAt": "2026-12-17T09:02:26.244Z"
     },
     "uid_badge_new_qa_1797077790113": {
       "litTiers": {
@@ -21662,7 +20482,7 @@
           "message": "You lit up Level Climber, Tier 1"
         }
       ],
-      "lastEvaluatedAt": "2026-12-15T09:34:26.227Z"
+      "lastEvaluatedAt": "2026-12-17T09:02:26.244Z"
     },
     "uid_badge_new_qa_1797077813689": {
       "litTiers": {
@@ -21836,7 +20656,7 @@
           "message": "You lit up Level Climber, Tier 1"
         }
       ],
-      "lastEvaluatedAt": "2026-12-15T09:34:26.227Z"
+      "lastEvaluatedAt": "2026-12-17T09:02:26.244Z"
     },
     "uid_badge_admin_qa_1797077790113": {
       "litTiers": {},
@@ -21846,7 +20666,7 @@
       "friendsCountSync": 0,
       "eventBadges": [],
       "unseenLightingEvents": [],
-      "lastEvaluatedAt": "2026-12-15T09:34:26.227Z"
+      "lastEvaluatedAt": "2026-12-17T09:02:26.244Z"
     },
     "uid_badge_admin_qa_1797077813689": {
       "litTiers": {},
@@ -21856,7 +20676,7 @@
       "friendsCountSync": 0,
       "eventBadges": [],
       "unseenLightingEvents": [],
-      "lastEvaluatedAt": "2026-12-15T09:34:26.227Z"
+      "lastEvaluatedAt": "2026-12-17T09:02:26.244Z"
     },
     "u_fam_member_qa_1797090556570": {
       "litTiers": {
@@ -22426,7 +21246,7 @@
       "friendsCountSync": 0,
       "eventBadges": [],
       "unseenLightingEvents": [],
-      "lastEvaluatedAt": "2026-12-15T09:34:26.227Z"
+      "lastEvaluatedAt": "2026-12-17T09:02:26.244Z"
     },
     "qa_vip4_1797218346499": {
       "litTiers": {},
@@ -22436,7 +21256,7 @@
       "friendsCountSync": 0,
       "eventBadges": [],
       "unseenLightingEvents": [],
-      "lastEvaluatedAt": "2026-12-15T09:34:26.227Z"
+      "lastEvaluatedAt": "2026-12-17T09:02:26.244Z"
     },
     "qa_vip5_1797218346509": {
       "litTiers": {},
@@ -22446,7 +21266,7 @@
       "friendsCountSync": 0,
       "eventBadges": [],
       "unseenLightingEvents": [],
-      "lastEvaluatedAt": "2026-12-15T09:34:26.227Z"
+      "lastEvaluatedAt": "2026-12-17T09:02:26.244Z"
     },
     "qa_event_winner_1797218346591": {
       "litTiers": {},
@@ -22456,7 +21276,7 @@
       "friendsCountSync": 0,
       "eventBadges": [],
       "unseenLightingEvents": [],
-      "lastEvaluatedAt": "2026-12-15T09:34:26.227Z"
+      "lastEvaluatedAt": "2026-12-17T09:02:26.244Z"
     },
     "qa_bubble_buyer_1797218461199": {
       "litTiers": {},
@@ -22466,7 +21286,7 @@
       "friendsCountSync": 0,
       "eventBadges": [],
       "unseenLightingEvents": [],
-      "lastEvaluatedAt": "2026-12-15T09:34:26.227Z"
+      "lastEvaluatedAt": "2026-12-17T09:02:26.244Z"
     },
     "qa_vip4_1797218461321": {
       "litTiers": {},
@@ -22476,7 +21296,7 @@
       "friendsCountSync": 0,
       "eventBadges": [],
       "unseenLightingEvents": [],
-      "lastEvaluatedAt": "2026-12-15T09:34:26.227Z"
+      "lastEvaluatedAt": "2026-12-17T09:02:26.244Z"
     },
     "qa_vip5_1797218461393": {
       "litTiers": {},
@@ -22486,7 +21306,7 @@
       "friendsCountSync": 0,
       "eventBadges": [],
       "unseenLightingEvents": [],
-      "lastEvaluatedAt": "2026-12-15T09:34:26.227Z"
+      "lastEvaluatedAt": "2026-12-17T09:02:26.244Z"
     },
     "qa_event_winner_1797218461414": {
       "litTiers": {},
@@ -22496,7 +21316,7 @@
       "friendsCountSync": 0,
       "eventBadges": [],
       "unseenLightingEvents": [],
-      "lastEvaluatedAt": "2026-12-15T09:34:26.227Z"
+      "lastEvaluatedAt": "2026-12-17T09:02:26.244Z"
     },
     "qa_bubble_buyer_1797218526592": {
       "litTiers": {},
@@ -22506,7 +21326,7 @@
       "friendsCountSync": 0,
       "eventBadges": [],
       "unseenLightingEvents": [],
-      "lastEvaluatedAt": "2026-12-15T09:34:26.227Z"
+      "lastEvaluatedAt": "2026-12-17T09:02:26.244Z"
     },
     "qa_vip4_1797218526714": {
       "litTiers": {},
@@ -22516,7 +21336,7 @@
       "friendsCountSync": 0,
       "eventBadges": [],
       "unseenLightingEvents": [],
-      "lastEvaluatedAt": "2026-12-15T09:34:26.227Z"
+      "lastEvaluatedAt": "2026-12-17T09:02:26.244Z"
     },
     "qa_vip5_1797218526719": {
       "litTiers": {},
@@ -22526,7 +21346,7 @@
       "friendsCountSync": 0,
       "eventBadges": [],
       "unseenLightingEvents": [],
-      "lastEvaluatedAt": "2026-12-15T09:34:26.227Z"
+      "lastEvaluatedAt": "2026-12-17T09:02:26.244Z"
     },
     "qa_event_winner_1797218526802": {
       "litTiers": {},
@@ -22536,7 +21356,17 @@
       "friendsCountSync": 0,
       "eventBadges": [],
       "unseenLightingEvents": [],
-      "lastEvaluatedAt": "2026-12-15T09:34:26.227Z"
+      "lastEvaluatedAt": "2026-12-17T09:02:26.244Z"
+    },
+    "bot_groom_e6b10135bb0a_4": {
+      "litTiers": {},
+      "voiceActiveDays": [],
+      "loginActiveDays": [],
+      "momentsPostedCount": 0,
+      "friendsCountSync": 0,
+      "eventBadges": [],
+      "unseenLightingEvents": [],
+      "lastEvaluatedAt": null
     }
   },
   "collectibleEventBadgeGrants": [
@@ -22589,13 +21419,13 @@
   },
   "gameProfiles": {
     "[object Object]": {
-      "dayKey": "2026-12-16",
+      "dayKey": "2026-12-19",
       "playedToday": 0,
       "wonToday": 0,
       "claimedMissionIds": [],
       "currentWinStreak": 0,
       "bestWinStreak": 0,
-      "streakBonusDayKey": "2026-12-16",
+      "streakBonusDayKey": "2026-12-19",
       "streakBonusEarnedToday": 0,
       "voxelCharacter": {
         "skinColor": "#F5CBA7",
@@ -22608,65 +21438,654 @@
       }
     },
     "qa_host_1": {
-      "dayKey": "2026-12-16",
+      "dayKey": "2026-12-19",
       "playedToday": 0,
       "wonToday": 0,
       "claimedMissionIds": [],
       "currentWinStreak": 1,
       "bestWinStreak": 1,
-      "streakBonusDayKey": "2026-12-16",
+      "streakBonusDayKey": "2026-12-19",
       "streakBonusEarnedToday": 0
     },
     "qa_guest_2": {
-      "dayKey": "2026-12-16",
+      "dayKey": "2026-12-19",
       "playedToday": 0,
       "wonToday": 0,
       "claimedMissionIds": [],
       "currentWinStreak": 0,
       "bestWinStreak": 0,
-      "streakBonusDayKey": "2026-12-16",
+      "streakBonusDayKey": "2026-12-19",
       "streakBonusEarnedToday": 0
     },
     "uYFLiG8BQKOBJitC5P5ltDNE3pm1": {
-      "dayKey": "2026-12-16",
+      "dayKey": "2026-12-19",
       "playedToday": 0,
       "wonToday": 0,
       "claimedMissionIds": [],
       "currentWinStreak": 0,
       "bestWinStreak": 2,
-      "streakBonusDayKey": "2026-12-16",
+      "streakBonusDayKey": "2026-12-19",
       "streakBonusEarnedToday": 0
     },
     "hL0KyeZSqIM7NBcenKsui5CjM5i2": {
-      "dayKey": "2026-12-16",
+      "dayKey": "2026-12-19",
       "playedToday": 0,
       "wonToday": 0,
       "claimedMissionIds": [],
-      "currentWinStreak": 6,
+      "currentWinStreak": 0,
       "bestWinStreak": 6,
-      "streakBonusDayKey": "2026-12-16",
+      "streakBonusDayKey": "2026-12-19",
       "streakBonusEarnedToday": 0
     },
     "qa_phone_1": {
-      "dayKey": "2026-12-16",
+      "dayKey": "2026-12-19",
       "playedToday": 0,
       "wonToday": 0,
       "claimedMissionIds": [],
       "currentWinStreak": 0,
       "bestWinStreak": 0,
-      "streakBonusDayKey": "2026-12-16",
+      "streakBonusDayKey": "2026-12-19",
       "streakBonusEarnedToday": 0
     },
     "qa_phone_2": {
-      "dayKey": "2026-12-16",
+      "dayKey": "2026-12-19",
       "playedToday": 0,
       "wonToday": 0,
       "claimedMissionIds": [],
       "currentWinStreak": 0,
       "bestWinStreak": 0,
-      "streakBonusDayKey": "2026-12-16",
+      "streakBonusDayKey": "2026-12-19",
       "streakBonusEarnedToday": 0
     }
+  },
+  "quizQuestions": [
+    {
+      "id": "gk1",
+      "category": "General Knowledge",
+      "difficulty": "EASY",
+      "prompt": "Which country is home to Mount Fuji?",
+      "options": [
+        "South Korea",
+        "Thailand",
+        "Japan",
+        "Indonesia"
+      ],
+      "correctIndex": 2,
+      "approved": true,
+      "createdBy": "system",
+      "createdAt": "2026-12-19T08:20:00.613Z"
+    },
+    {
+      "id": "gk2",
+      "category": "General Knowledge",
+      "difficulty": "EASY",
+      "prompt": "Which ocean is the largest and deepest on Earth?",
+      "options": [
+        "Atlantic Ocean",
+        "Indian Ocean",
+        "Pacific Ocean",
+        "Arctic Ocean"
+      ],
+      "correctIndex": 2,
+      "approved": true,
+      "createdBy": "system",
+      "createdAt": "2026-12-19T08:20:00.613Z"
+    },
+    {
+      "id": "gk3",
+      "category": "General Knowledge",
+      "difficulty": "MEDIUM",
+      "prompt": "What is the capital city of Australia?",
+      "options": [
+        "Sydney",
+        "Melbourne",
+        "Canberra",
+        "Perth"
+      ],
+      "correctIndex": 2,
+      "approved": true,
+      "createdBy": "system",
+      "createdAt": "2026-12-19T08:20:00.613Z"
+    },
+    {
+      "id": "gk4",
+      "category": "General Knowledge",
+      "difficulty": "MEDIUM",
+      "prompt": "Which spice gives traditional Indian curry its bright golden color?",
+      "options": [
+        "Cinnamon",
+        "Turmeric",
+        "Cardamom",
+        "Clove"
+      ],
+      "correctIndex": 1,
+      "approved": true,
+      "createdBy": "system",
+      "createdAt": "2026-12-19T08:20:00.613Z"
+    },
+    {
+      "id": "gk5",
+      "category": "General Knowledge",
+      "difficulty": "HARD",
+      "prompt": "Which strait separates Europe from Africa at its narrowest point?",
+      "options": [
+        "Strait of Malacca",
+        "Strait of Gibraltar",
+        "Bering Strait",
+        "Bosphorus Strait"
+      ],
+      "correctIndex": 1,
+      "approved": true,
+      "createdBy": "system",
+      "createdAt": "2026-12-19T08:20:00.613Z"
+    },
+    {
+      "id": "gk6",
+      "category": "General Knowledge",
+      "difficulty": "HARD",
+      "prompt": "In what year was the United Nations Charter signed in San Francisco?",
+      "options": [
+        "1919",
+        "1945",
+        "1952",
+        "1961"
+      ],
+      "correctIndex": 1,
+      "approved": true,
+      "createdBy": "system",
+      "createdAt": "2026-12-19T08:20:00.613Z"
+    },
+    {
+      "id": "sc1",
+      "category": "Science",
+      "difficulty": "EASY",
+      "prompt": "What is the chemical symbol for Gold?",
+      "options": [
+        "Gd",
+        "Go",
+        "Ag",
+        "Au"
+      ],
+      "correctIndex": 3,
+      "approved": true,
+      "createdBy": "system",
+      "createdAt": "2026-12-19T08:20:00.613Z"
+    },
+    {
+      "id": "sc2",
+      "category": "Science",
+      "difficulty": "EASY",
+      "prompt": "Which planet in our solar system has the most prominent icy ring system?",
+      "options": [
+        "Mars",
+        "Saturn",
+        "Venus",
+        "Mercury"
+      ],
+      "correctIndex": 1,
+      "approved": true,
+      "createdBy": "system",
+      "createdAt": "2026-12-19T08:20:00.613Z"
+    },
+    {
+      "id": "sc3",
+      "category": "Science",
+      "difficulty": "MEDIUM",
+      "prompt": "Which gas do plants primarily absorb for photosynthesis?",
+      "options": [
+        "Oxygen",
+        "Nitrogen",
+        "Carbon Dioxide",
+        "Helium"
+      ],
+      "correctIndex": 2,
+      "approved": true,
+      "createdBy": "system",
+      "createdAt": "2026-12-19T08:20:00.613Z"
+    },
+    {
+      "id": "sc4",
+      "category": "Science",
+      "difficulty": "MEDIUM",
+      "prompt": "Roughly how long does sunlight take to travel from the Sun to Earth?",
+      "options": [
+        "8 seconds",
+        "8 minutes",
+        "8 hours",
+        "8 days"
+      ],
+      "correctIndex": 1,
+      "approved": true,
+      "createdBy": "system",
+      "createdAt": "2026-12-19T08:20:00.613Z"
+    },
+    {
+      "id": "sc5",
+      "category": "Science",
+      "difficulty": "HARD",
+      "prompt": "How many hearts does an octopus possess?",
+      "options": [
+        "1",
+        "2",
+        "3",
+        "4"
+      ],
+      "correctIndex": 2,
+      "approved": true,
+      "createdBy": "system",
+      "createdAt": "2026-12-19T08:20:00.613Z"
+    },
+    {
+      "id": "sc6",
+      "category": "Science",
+      "difficulty": "HARD",
+      "prompt": "What subatomic particle carries no electric charge inside an atomic nucleus?",
+      "options": [
+        "Proton",
+        "Electron",
+        "Neutron",
+        "Positron"
+      ],
+      "correctIndex": 2,
+      "approved": true,
+      "createdBy": "system",
+      "createdAt": "2026-12-19T08:20:00.613Z"
+    },
+    {
+      "id": "ma1",
+      "category": "Mathematics",
+      "difficulty": "EASY",
+      "prompt": "What is the value of 12 × 12?",
+      "options": [
+        "124",
+        "132",
+        "144",
+        "156"
+      ],
+      "correctIndex": 2,
+      "approved": true,
+      "createdBy": "system",
+      "createdAt": "2026-12-19T08:20:00.613Z"
+    },
+    {
+      "id": "ma2",
+      "category": "Mathematics",
+      "difficulty": "EASY",
+      "prompt": "How many degrees are in the interior angles of any triangle?",
+      "options": [
+        "90°",
+        "180°",
+        "270°",
+        "360°"
+      ],
+      "correctIndex": 1,
+      "approved": true,
+      "createdBy": "system",
+      "createdAt": "2026-12-19T08:20:00.613Z"
+    },
+    {
+      "id": "ma3",
+      "category": "Mathematics",
+      "difficulty": "MEDIUM",
+      "prompt": "What is the only even prime number?",
+      "options": [
+        "0",
+        "2",
+        "4",
+        "6"
+      ],
+      "correctIndex": 1,
+      "approved": true,
+      "createdBy": "system",
+      "createdAt": "2026-12-19T08:20:00.613Z"
+    },
+    {
+      "id": "ma4",
+      "category": "Mathematics",
+      "difficulty": "MEDIUM",
+      "prompt": "What is 15% of 200?",
+      "options": [
+        "20",
+        "25",
+        "30",
+        "35"
+      ],
+      "correctIndex": 2,
+      "approved": true,
+      "createdBy": "system",
+      "createdAt": "2026-12-19T08:20:00.613Z"
+    },
+    {
+      "id": "ma5",
+      "category": "Mathematics",
+      "difficulty": "HARD",
+      "prompt": "What is the next number in the Fibonacci sequence: 1, 1, 2, 3, 5, 8, 13, ...?",
+      "options": [
+        "18",
+        "20",
+        "21",
+        "24"
+      ],
+      "correctIndex": 2,
+      "approved": true,
+      "createdBy": "system",
+      "createdAt": "2026-12-19T08:20:00.613Z"
+    },
+    {
+      "id": "ma6",
+      "category": "Mathematics",
+      "difficulty": "HARD",
+      "prompt": "What is the square root of 289?",
+      "options": [
+        "16",
+        "17",
+        "18",
+        "19"
+      ],
+      "correctIndex": 1,
+      "approved": true,
+      "createdBy": "system",
+      "createdAt": "2026-12-19T08:20:00.613Z"
+    },
+    {
+      "id": "sp1",
+      "category": "Sports",
+      "difficulty": "EASY",
+      "prompt": "In cricket, how many runs are awarded when the ball crosses the boundary without bouncing?",
+      "options": [
+        "4",
+        "5",
+        "6",
+        "8"
+      ],
+      "correctIndex": 2,
+      "approved": true,
+      "createdBy": "system",
+      "createdAt": "2026-12-19T08:20:00.613Z"
+    },
+    {
+      "id": "sp2",
+      "category": "Sports",
+      "difficulty": "EASY",
+      "prompt": "How many players are on the pitch for one football (soccer) team at kickoff?",
+      "options": [
+        "9",
+        "10",
+        "11",
+        "12"
+      ],
+      "correctIndex": 2,
+      "approved": true,
+      "createdBy": "system",
+      "createdAt": "2026-12-19T08:20:00.613Z"
+    },
+    {
+      "id": "sp3",
+      "category": "Sports",
+      "difficulty": "MEDIUM",
+      "prompt": "How many squares are on a standard tournament chessboard?",
+      "options": [
+        "48",
+        "64",
+        "72",
+        "81"
+      ],
+      "correctIndex": 1,
+      "approved": true,
+      "createdBy": "system",
+      "createdAt": "2026-12-19T08:20:00.613Z"
+    },
+    {
+      "id": "sp4",
+      "category": "Sports",
+      "difficulty": "MEDIUM",
+      "prompt": "Which Grand Slam tennis tournament is played on grass courts?",
+      "options": [
+        "French Open",
+        "US Open",
+        "Wimbledon",
+        "Australian Open"
+      ],
+      "correctIndex": 2,
+      "approved": true,
+      "createdBy": "system",
+      "createdAt": "2026-12-19T08:20:00.613Z"
+    },
+    {
+      "id": "sp5",
+      "category": "Sports",
+      "difficulty": "HARD",
+      "prompt": "In standard 8-ball pool, which numbered ball is black?",
+      "options": [
+        "7-ball",
+        "8-ball",
+        "9-ball",
+        "15-ball"
+      ],
+      "correctIndex": 1,
+      "approved": true,
+      "createdBy": "system",
+      "createdAt": "2026-12-19T08:20:00.613Z"
+    },
+    {
+      "id": "sp6",
+      "category": "Sports",
+      "difficulty": "HARD",
+      "prompt": "Which nation has won the most FIFA World Cup titles?",
+      "options": [
+        "Germany",
+        "Argentina",
+        "Italy",
+        "Brazil"
+      ],
+      "correctIndex": 3,
+      "approved": true,
+      "createdBy": "system",
+      "createdAt": "2026-12-19T08:20:00.613Z"
+    },
+    {
+      "id": "te1",
+      "category": "Technology",
+      "difficulty": "EASY",
+      "prompt": "What does \"HTTP\" stand for on the World Wide Web?",
+      "options": [
+        "HyperText Transfer Protocol",
+        "High Tech Transmission Path",
+        "Hyperlink Tracking Tool Process",
+        "Host Terminal Transfer Portal"
+      ],
+      "correctIndex": 0,
+      "approved": true,
+      "createdBy": "system",
+      "createdAt": "2026-12-19T08:20:00.613Z"
+    },
+    {
+      "id": "te2",
+      "category": "Technology",
+      "difficulty": "EASY",
+      "prompt": "How many bits make up one byte?",
+      "options": [
+        "4",
+        "8",
+        "16",
+        "32"
+      ],
+      "correctIndex": 1,
+      "approved": true,
+      "createdBy": "system",
+      "createdAt": "2026-12-19T08:20:00.613Z"
+    },
+    {
+      "id": "te3",
+      "category": "Technology",
+      "difficulty": "MEDIUM",
+      "prompt": "Which data structure operates strictly in Last-In, First-Out (LIFO) order?",
+      "options": [
+        "Queue",
+        "Stack",
+        "Hash Map",
+        "Linked List"
+      ],
+      "correctIndex": 1,
+      "approved": true,
+      "createdBy": "system",
+      "createdAt": "2026-12-19T08:20:00.613Z"
+    },
+    {
+      "id": "te4",
+      "category": "Technology",
+      "difficulty": "MEDIUM",
+      "prompt": "Which protocol secures web traffic with encryption over HTTPS?",
+      "options": [
+        "FTP",
+        "SMTP",
+        "TLS / SSL",
+        "ARP"
+      ],
+      "correctIndex": 2,
+      "approved": true,
+      "createdBy": "system",
+      "createdAt": "2026-12-19T08:20:00.613Z"
+    },
+    {
+      "id": "te5",
+      "category": "Technology",
+      "difficulty": "HARD",
+      "prompt": "What time complexity describes binary search on a sorted array of N items?",
+      "options": [
+        "O(1)",
+        "O(log N)",
+        "O(N)",
+        "O(N log N)"
+      ],
+      "correctIndex": 1,
+      "approved": true,
+      "createdBy": "system",
+      "createdAt": "2026-12-19T08:20:00.613Z"
+    },
+    {
+      "id": "te6",
+      "category": "Technology",
+      "difficulty": "HARD",
+      "prompt": "Which year was the original Ethernet IEEE 802.3 standard published?",
+      "options": [
+        "1973",
+        "1983",
+        "1991",
+        "1995"
+      ],
+      "correctIndex": 1,
+      "approved": true,
+      "createdBy": "system",
+      "createdAt": "2026-12-19T08:20:00.613Z"
+    },
+    {
+      "id": "en1",
+      "category": "Entertainment",
+      "difficulty": "EASY",
+      "prompt": "Which animated studio created \"Spirited Away\" and \"My Neighbor Totoro\"?",
+      "options": [
+        "Pixar",
+        "DreamWorks",
+        "Studio Ghibli",
+        "Illumination"
+      ],
+      "correctIndex": 2,
+      "approved": true,
+      "createdBy": "system",
+      "createdAt": "2026-12-19T08:20:00.613Z"
+    },
+    {
+      "id": "en2",
+      "category": "Entertainment",
+      "difficulty": "EASY",
+      "prompt": "How many strings does a standard acoustic guitar have?",
+      "options": [
+        "4",
+        "5",
+        "6",
+        "8"
+      ],
+      "correctIndex": 2,
+      "approved": true,
+      "createdBy": "system",
+      "createdAt": "2026-12-19T08:20:00.613Z"
+    },
+    {
+      "id": "en3",
+      "category": "Entertainment",
+      "difficulty": "MEDIUM",
+      "prompt": "Which instrument belongs to the woodwind family despite being made of brass?",
+      "options": [
+        "Trumpet",
+        "Trombone",
+        "Saxophone",
+        "French Horn"
+      ],
+      "correctIndex": 2,
+      "approved": true,
+      "createdBy": "system",
+      "createdAt": "2026-12-19T08:20:00.613Z"
+    },
+    {
+      "id": "en4",
+      "category": "Entertainment",
+      "difficulty": "MEDIUM",
+      "prompt": "Which fictional kingdom is the main setting of \"Black Panther\"?",
+      "options": [
+        "Genosha",
+        "Wakanda",
+        "Sokovia",
+        "Atlantis"
+      ],
+      "correctIndex": 1,
+      "approved": true,
+      "createdBy": "system",
+      "createdAt": "2026-12-19T08:20:00.613Z"
+    },
+    {
+      "id": "en5",
+      "category": "Entertainment",
+      "difficulty": "HARD",
+      "prompt": "In music theory, what interval spans 7 semitones above the root note?",
+      "options": [
+        "Perfect Fourth",
+        "Tritone",
+        "Perfect Fifth",
+        "Major Sixth"
+      ],
+      "correctIndex": 2,
+      "approved": true,
+      "createdBy": "system",
+      "createdAt": "2026-12-19T08:20:00.613Z"
+    },
+    {
+      "id": "en6",
+      "category": "Entertainment",
+      "difficulty": "HARD",
+      "prompt": "Which film won the very first Academy Award for Best Animated Feature?",
+      "options": [
+        "Monsters, Inc.",
+        "Shrek",
+        "Spirited Away",
+        "Finding Nemo"
+      ],
+      "correctIndex": 1,
+      "approved": true,
+      "createdBy": "system",
+      "createdAt": "2026-12-19T08:20:00.613Z"
+    }
+  ],
+  "gameTournaments": [],
+  "gameAnnouncements": [],
+  "gameSuspiciousLogs": [],
+  "gameCrashLogs": [],
+  "gameAssetConfig": {
+    "disabledKartTracks": [],
+    "disabledFishingLocations": [],
+    "disabledBoardThemes": [],
+    "updatedBy": null,
+    "updatedAt": null
   },
   "weeklyGameLeaderboard": {
     "2026-W50": {
@@ -22791,6 +22210,17 @@
     }
   },
   "appConfig": {
-    "welcomeBackInactivityDays": 7
+    "welcomeBackInactivityDays": 7,
+    "maintenanceMode": false,
+    "maintenanceMessage": "",
+    "featureFlags": {
+      "voiceRoomsEnabled": true,
+      "gamesEnabled": true,
+      "communityGiftsEnabled": true,
+      "familiesEnabled": true,
+      "marriageEnabled": true,
+      "dailyRewardsEnabled": true,
+      "newRegistrationsEnabled": true
+    }
   }
 }

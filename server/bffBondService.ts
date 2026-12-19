@@ -281,9 +281,9 @@ export function backfillBffBondsIfNeeded(store: PersistedStore): boolean {
   const nowMs = Date.now();
 
   for (const user of Object.values(store.users)) {
-    if (!user || !Array.isArray(user.savedRelationshipTags)) continue;
+    if (!user || !user.uid || user.uid.startsWith('bot_') || !Array.isArray(user.savedRelationshipTags)) continue;
     for (const tag of user.savedRelationshipTags) {
-      if (!tag?.partnerUid || tag.partnerUid === user.uid) continue;
+      if (!tag?.partnerUid || tag.partnerUid === user.uid || tag.partnerUid.startsWith('bot_')) continue;
       if (!store.users[tag.partnerUid]) continue;
       const pairKey = buildBffPairKey(user.uid, tag.partnerUid);
       const existed = Boolean(store.bffBonds![pairKey]);
@@ -780,7 +780,6 @@ export function getBffBondSummaryForPair(
     pairKey: bond.pairKey,
     tagId: bond.tagId,
     tagLabel: bond.tagLabel,
-    bondPoints: bond.bondPoints,
     giftBondPoints: bond.giftBondPoints,
     guardBondPoints: bond.guardBondPoints,
     giftCoinsTotal: bond.giftCoinsTotal,

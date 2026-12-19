@@ -52,6 +52,7 @@ import {
   type ComboTrackerMap,
 } from './lib/giftAnimationQueue';
 import { LevelUpOverlay } from './components/LevelUpOverlay';
+import { BffLevelUpOverlay } from './components/BffLevelUpOverlay';
 import { BadgeLitCelebrationModal } from './components/CollectibleBadgeGallery';
 import { OfflineIndicator, SWUpdatePrompt } from './components/PWAComponents';
 import { MissingConfigScreen } from './components/MissingConfigScreen';
@@ -85,6 +86,7 @@ import { useDebouncedCallback } from './hooks/useDocumentVisibility';
 import { apiRequest, rivoSocket } from './lib/api';
 import { setCurrentDebugScreen } from './lib/debugLog';
 import type {
+  BffLevelUpEventPayload,
   CollectibleBadgeLightingEvent,
   DailyLoginStatusPayload,
   DailyTaskItem,
@@ -314,6 +316,7 @@ function RivoAppShell() {
   const [activeWeddingId, setActiveWeddingId] = useState<string | null>(null);
   const [activePrivateChatPeerUid, setActivePrivateChatPeerUid] = useState<string | null>(null);
   const [levelUpQueue, setLevelUpQueue] = useState<LevelUpEventPayload[]>([]);
+  const [bffLevelUpQueue, setBffLevelUpQueue] = useState<BffLevelUpEventPayload[]>([]);
   const [badgeLitQueue, setBadgeLitQueue] = useState<CollectibleBadgeLightingEvent[]>([]);
   const [coupleBannerQueue, setCoupleBannerQueue] = useState<ServerCoupleBannerPayload[]>([]);
   const [activeCeremony, setActiveCeremony] = useState<ServerCoupleBannerPayload | null>(null);
@@ -329,6 +332,10 @@ function RivoAppShell() {
   const [joiningRoomInvite, setJoiningRoomInvite] = useState(false);
   const [meHasUnreadDot, setMeHasUnreadDot] = useState(false);
   const [discoverDotDismissed, setDiscoverDotDismissed] = useState(false);
+  const [appMaintenance, setAppMaintenance] = useState<{
+    maintenanceMode: boolean;
+    maintenanceMessage: string;
+  } | null>(null);
   const seenProposalIdsRef = React.useRef<Set<string>>(new Set());
   const comboTrackerRef = React.useRef<ComboTrackerMap>(new Map());
   const seenGiftTxIdsRef = React.useRef<Set<string>>(new Set());
@@ -882,11 +889,61 @@ function RivoAppShell() {
           });
           debouncedRefreshAccount();
         }
+      } else if (msg.type === 'bff:bond_updated') {
+        debouncedRefreshAccount();
+      } else if (msg.type === 'bff:level_up') {
+        const payload = msg as unknown as Partial<BffLevelUpEventPayload>;
+        if (payload.id && Number(payload.newLevel || 0) > Number(payload.previousLevel || 0)) {
+          const item: BffLevelUpEventPayload = {
+            id: String(payload.id),
+            pairKey: String(payload.pairKey || ''),
+            tagId: String(payload.tagId || 'bestie'),
+            tagLabel: String(payload.tagLabel || 'BFF'),
+            partnerUid: String(payload.partnerUid || ''),
+            partnerName: String(payload.partnerName || 'Partner'),
+            partnerAvatar: String(payload.partnerAvatar || ''),
+            previousLevel: Number(payload.previousLevel || 1),
+            newLevel: Number(payload.newLevel || 2),
+            bondPoints: Number(payload.bondPoints || 0),
+            pointsDelta: Number(payload.pointsDelta || 0),
+            source: payload.source === 'GUARD' ? 'GUARD' : 'GIFT',
+            createdAt: String(payload.createdAt || new Date().toISOString()),
+          };
+          setBffLevelUpQueue((prev) =>
+            prev.some((e) => e.id === item.id) ? prev : [...prev, item].slice(-6)
+          );
+        }
+        debouncedRefreshAccount();
+      } else if (msg.type === 'app:settings_updated' && msg.settings) {
+        const s = msg.settings as { maintenanceMode?: boolean; maintenanceMessage?: string };
+        setAppMaintenance({
+          maintenanceMode: Boolean(s.maintenanceMode),
+          maintenanceMessage: String(s.maintenanceMessage || ''),
+        });
       }
     });
 
     return unsub;
   }, [rivoUser, debouncedRefreshAccount, enqueueGiftVisual, enqueueGiftBanner]);
+
+  useEffect(() => {
+    let cancelled = false;
+    apiRequest<{ settings?: { maintenanceMode?: boolean; maintenanceMessage?: string } }>(
+      '/api/app/settings',
+      { retries: 0 }
+    )
+      .then((res) => {
+        if (cancelled || !res?.settings) return;
+        setAppMaintenance({
+          maintenanceMode: Boolean(res.settings.maintenanceMode),
+          maintenanceMessage: String(res.settings.maintenanceMessage || ''),
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Check once on sign-in for any pending incoming marriage proposal so recipient sees the full-screen popup
   useEffect(() => {
@@ -1552,7 +1609,21 @@ function RivoAppShell() {
       </aside>
 
       {/* Main Content Area — bottom padding = floating bar (68px) + bottom margin (16px) + 24px clearance = 108px */}
-      <main className="flex-1 lg:pl-64 pb-[calc(env(safe-area-inset-bottom)+108px)] lg:pb-8 min-h-[100dvh] w-full min-w-0">
+      <main className="flex-1 lg:pl-64 pt-[env(safe-area-inset-top)] pb-[calc(env(safe-area-inset-bottom)+108px)] lg:pb-8 min-h-[100dvh] w-full min-w-0">
+        {appMaintenance?.maintenanceMode && (
+          <div className="bg-amber-500/15 border-b border-amber-400/35 px-4 py-2 text-center text-xs text-amber-100 flex items-center justify-center gap-2 flex-wrap">
+            <Shield className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+            <span>
+              {appMaintenance.maintenanceMessage ||
+                'RIVO is currently undergoing scheduled maintenance. Some actions are temporarily paused.'}
+            </span>
+            {adminRole && (
+              <span className="px-2 py-0.5 rounded bg-amber-400/20 text-amber-200 font-semibold">
+                Admin Bypass Active
+              </span>
+            )}
+          </div>
+        )}
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6">
           <Suspense fallback={<ScreenFallback />}>
           {hubMode === 'VIP' ? (
@@ -1854,15 +1925,15 @@ function RivoAppShell() {
         </div>
       )}
 
-      {/* Horizontal Top Gift Notification Banners (Room & Private Chat gifts) */}
+      {/* Horizontal Top Gift Notification Banners (hidden while full-screen 3D animation plays) */}
       <TopGiftNotificationBannerStack
-        banners={giftBanners}
+        banners={giftVisualQueue.length > 0 ? [] : giftBanners}
         currentRoomId={activeRoom?.id || null}
         onJoinRoom={handleOpenRoom}
         onDismiss={handleDismissGiftBanner}
       />
 
-      {/* Global Per-Unit Queued Gift Visual Overlay (<100 staggered 250ms, >=100 sequential, Skip / Skip all) */}
+      {/* Global Full-Screen 3D Gift Animation Stage (strictly text-free, zero overlays) */}
       <GiftAnimationOverlay
         queue={giftVisualQueue}
         onCompleteItem={handleCompleteGiftVisualItem}
@@ -1870,9 +1941,9 @@ function RivoAppShell() {
         onSkipAll={handleSkipAllGiftVisuals}
       />
 
-      {/* Slim Gold-Bordered Server-Wide Big-Gift Banner (unit price > 49,000 coins; 1 at a time, live combo updates) */}
+      {/* Slim Gold-Bordered Server-Wide Big-Gift Banner (held cleanly until full-screen 3D animation completes) */}
       <TopServerGiftBanner
-        banner={serverGiftBannerQueue[0] || null}
+        banner={giftVisualQueue.length > 0 ? null : serverGiftBannerQueue[0] || null}
         currentRoomId={activeRoom?.id || null}
         currentUid={rivoUser?.uid || null}
         onJoinRoom={handleOpenRoom}
@@ -2005,6 +2076,12 @@ function RivoAppShell() {
       <LevelUpOverlay
         event={levelUpQueue[0] || null}
         onDismiss={() => setLevelUpQueue((prev) => prev.slice(1))}
+      />
+
+      {/* Shared BFF Bond Level-Up Celebration Overlay (Lv.2..Lv.10) */}
+      <BffLevelUpOverlay
+        event={bffLevelUpQueue[0] || null}
+        onDismiss={() => setBffLevelUpQueue((prev) => prev.slice(1))}
       />
 
       {/* Collectible Badge Tier / Event Badge Lighting Celebration */}

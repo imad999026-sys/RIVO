@@ -10,6 +10,7 @@ import {
   Mic,
   Radio,
   RotateCcw,
+  RotateCw,
   Shield,
   ShieldAlert,
   Smile,
@@ -123,6 +124,7 @@ export default function SpaceTraitor3DView({
   const [sabotageMenuOpen, setSabotageMenuOpen] = useState(false);
   const [mapExpanded, setMapExpanded] = useState(false);
   const [securityCamIdx, setSecurityCamIdx] = useState<number | null>(null);
+  const [spectateTargetUid, setSpectateTargetUid] = useState<string | null>(null);
   const [contextLost, setContextLost] = useState(false);
   const [qualityNotice, setQualityNotice] = useState<string | null>(null);
 
@@ -139,10 +141,14 @@ export default function SpaceTraitor3DView({
   const joyPointerIdRef = useRef<number | null>(null);
   const [joyKnob, setJoyKnob] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
 
-  const camDragRef = useRef<{ pointerId: number | null; lastX: number; lastY: number }>({
-    pointerId: null,
-    lastX: 0,
-    lastY: 0,
+  const camDragRef = useRef<{
+    pointers: Map<number, { x: number; y: number }>;
+    primaryId: number | null;
+    lastPinchDist: number | null;
+  }>({
+    pointers: new Map(),
+    primaryId: null,
+    lastPinchDist: null,
   });
 
   useEffect(() => {
@@ -219,6 +225,10 @@ export default function SpaceTraitor3DView({
   }, [securityCamIdx]);
 
   useEffect(() => {
+    engineRef.current?.setSpectateTarget(spectateTargetUid);
+  }, [spectateTargetUid]);
+
+  useEffect(() => {
     const unsub = rivoSocket.subscribe((msg: unknown) => {
       const data = msg as {
         type?: string;
@@ -236,6 +246,10 @@ export default function SpaceTraitor3DView({
   const isAlive = Boolean(localPlayer?.alive);
   const isTraitor = spaceTraitor.myRole === 'TRAITOR';
   const currentRoomDef = SHIP_ROOM_MAP[telemetry.roomId] || SHIP_ROOM_MAP.cafeteria;
+  const aliveCrewPlayers = useMemo(
+    () => Object.values(spaceTraitor.players).filter((p) => p.alive),
+    [spaceTraitor.players]
+  );
 
   const contextInteractable = useMemo<ContextInteractable>(() => {
     if (spaceTraitor.phase !== 'EXPLORE' || !isAlive) return null;
@@ -398,22 +412,61 @@ export default function SpaceTraitor3DView({
 
   const handleCamPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     engineRef.current?.unlockAudio();
-    camDragRef.current = { pointerId: e.pointerId, lastX: e.clientX, lastY: e.clientY };
-    e.currentTarget.setPointerCapture(e.pointerId);
+    const state = camDragRef.current;
+    // Prune stale mouse pointers if OS dropped pointerup before returning
+    if (e.pointerType === 'mouse' && state.pointers.size > 0 && e.buttons === 1) {
+      state.pointers.clear();
+      state.primaryId = null;
+      state.lastPinchDist = null;
+    }
+    state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (state.primaryId === null) {
+      state.primaryId = e.pointerId;
+    }
+    if (state.pointers.size === 2) {
+      const pts = Array.from(state.pointers.values());
+      state.lastPinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+    }
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore if synthetic pointer
+    }
   };
 
   const handleCamPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (camDragRef.current.pointerId !== e.pointerId) return;
-    const dx = e.clientX - camDragRef.current.lastX;
-    const dy = e.clientY - camDragRef.current.lastY;
-    camDragRef.current.lastX = e.clientX;
-    camDragRef.current.lastY = e.clientY;
-    engineRef.current?.addCameraDrag(dx * 0.0068, dy * 0.0048);
+    const state = camDragRef.current;
+    const prev = state.pointers.get(e.pointerId);
+    if (!prev) return;
+    const dx = e.clientX - prev.x;
+    const dy = e.clientY - prev.y;
+    state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (state.pointers.size >= 2) {
+      const pts = Array.from(state.pointers.values());
+      const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      if (state.lastPinchDist !== null) {
+        const delta = (state.lastPinchDist - dist) * 0.015;
+        engineRef.current?.adjustCameraZoom(delta);
+      }
+      state.lastPinchDist = dist;
+      return;
+    }
+
+    if (state.primaryId === e.pointerId) {
+      engineRef.current?.addCameraDrag(dx * 0.0085, dy * 0.0056);
+    }
   };
 
   const handleCamPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (camDragRef.current.pointerId === e.pointerId) {
-      camDragRef.current.pointerId = null;
+    const state = camDragRef.current;
+    state.pointers.delete(e.pointerId);
+    if (state.pointers.size < 2) {
+      state.lastPinchDist = null;
+    }
+    if (state.primaryId === e.pointerId) {
+      const next = state.pointers.keys().next();
+      state.primaryId = next.done ? null : next.value;
     }
   };
 
@@ -703,12 +756,16 @@ export default function SpaceTraitor3DView({
               onPointerMove={handleCamPointerMove}
               onPointerUp={handleCamPointerUp}
               onPointerCancel={handleCamPointerUp}
-              className="absolute top-14 right-0 bottom-0 left-[38%] z-10 touch-none"
-              aria-label="Drag to rotate camera"
+              onLostPointerCapture={handleCamPointerUp}
+              onWheel={(e) => {
+                engineRef.current?.adjustCameraZoom(e.deltaY * 0.003);
+              }}
+              className="absolute inset-x-0 top-10 bottom-0 z-10 touch-none cursor-grab active:cursor-grabbing"
+              aria-label="Drag anywhere to rotate 360° camera or pinch to zoom"
             />
           )}
 
-          <div className="absolute top-14 left-3 z-20 flex flex-col gap-2 max-w-[235px] pointer-events-auto">
+          <div className="absolute top-[max(3rem,calc(env(safe-area-inset-top)+2.5rem))] sm:top-14 left-2 sm:left-3 z-20 flex flex-col gap-2 max-w-[168px] sm:max-w-[235px] pointer-events-auto">
             <div className="rounded-xl bg-[#070E1A]/90 border border-cyan-500/25 px-3 py-2">
               <div className="flex items-center justify-between text-[10px] font-extrabold tracking-wider text-cyan-200 mb-1">
                 <span>SHIP TASKS</span>
@@ -781,20 +838,49 @@ export default function SpaceTraitor3DView({
           </div>
 
           {securityCamIdx === null && (
-            <button
-              type="button"
-              onClick={() => setMapExpanded((v) => !v)}
-              className="absolute top-14 right-3 z-20 w-[132px] h-[108px] rounded-xl bg-[#070E1A]/92 border border-cyan-400/30 p-1.5 flex flex-col pointer-events-auto hover:border-cyan-300"
-              title="Tap to expand ship map"
-            >
-              <div className="flex-1 w-full overflow-hidden rounded-lg">
-                {renderMinimapSvg(false)}
+            <div className="absolute top-[max(3rem,calc(env(safe-area-inset-top)+2.5rem))] sm:top-14 right-2 sm:right-3 z-20 flex flex-col items-end gap-1.5 pointer-events-auto">
+              <button
+                type="button"
+                onClick={() => setMapExpanded((v) => !v)}
+                className="w-[116px] h-[94px] sm:w-[132px] sm:h-[108px] rounded-xl bg-[#070E1A]/92 border border-cyan-400/30 p-1.5 flex flex-col hover:border-cyan-300 cursor-pointer"
+                title="Tap to expand ship map"
+              >
+                <div className="flex-1 w-full overflow-hidden rounded-lg">
+                  {renderMinimapSvg(false)}
+                </div>
+                <div className="flex items-center justify-between px-1 pt-0.5 text-[9px] font-bold text-slate-300">
+                  <span>DECK MAP</span>
+                  <span className="text-amber-300">{myPendingTasks.length} TASKS</span>
+                </div>
+              </button>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic(10);
+                    engineRef.current?.flipCamera180();
+                  }}
+                  className="min-h-[40px] px-2.5 rounded-xl bg-[#070E1A]/92 border border-cyan-400/35 hover:border-cyan-300 text-[10px] font-extrabold text-cyan-200 inline-flex items-center gap-1 cursor-pointer active:scale-95"
+                  title="Flip camera 180° to opposite side"
+                >
+                  <RotateCw className="w-3.5 h-3.5" />
+                  <span>180°</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic(10);
+                    engineRef.current?.resetCamera();
+                  }}
+                  className="min-h-[40px] px-2.5 rounded-xl bg-[#070E1A]/92 border border-slate-600/70 hover:border-cyan-300 text-[10px] font-bold text-slate-200 inline-flex items-center gap-1 cursor-pointer active:scale-95"
+                  title="Reset camera angle behind crewmate"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Reset</span>
+                </button>
               </div>
-              <div className="flex items-center justify-between px-1 pt-0.5 text-[9px] font-bold text-slate-300">
-                <span>DECK MAP</span>
-                <span className="text-amber-300">{myPendingTasks.length} TASKS</span>
-              </div>
-            </button>
+            </div>
           )}
 
           {mapExpanded && (
@@ -822,33 +908,73 @@ export default function SpaceTraitor3DView({
             </div>
           )}
 
+          {!isAlive && securityCamIdx === null && (
+            <div className="absolute bottom-4 inset-x-3 z-20 flex justify-center pointer-events-none">
+              <div className="pointer-events-auto max-w-lg w-full rounded-2xl bg-[#070E1A]/92 border border-slate-600/80 px-3.5 py-2.5 flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-black text-amber-300">
+                    <Eye className="w-3.5 h-3.5" />
+                    Eliminated · Voice &amp; chat isolated from living players
+                  </span>
+                </div>
+                {aliveCrewPlayers.length > 0 && (
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                    <span className="text-[10px] font-bold text-slate-400 shrink-0">Follow:</span>
+                    {aliveCrewPlayers.map((p) => {
+                      const active = spectateTargetUid === p.uid;
+                      return (
+                        <button
+                          key={p.uid}
+                          type="button"
+                          onClick={() => setSpectateTargetUid(p.uid)}
+                          className={`px-2.5 py-1 rounded-lg border text-[10px] font-extrabold inline-flex items-center gap-1.5 shrink-0 cursor-pointer ${
+                            active
+                              ? 'bg-cyan-500/25 border-cyan-300 text-white'
+                              : 'bg-slate-800/80 border-slate-700 text-slate-300 hover:border-slate-500'
+                          }`}
+                        >
+                          <span
+                            className="w-2.5 h-2.5 rounded-full border border-white/50"
+                            style={{ backgroundColor: p.suitColor }}
+                          />
+                          {p.username}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           {isAlive && securityCamIdx === null && (
-            <div className="absolute bottom-4 left-4 z-20 flex flex-col items-start gap-1.5 pointer-events-auto">
+            <div className="absolute bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-2.5 sm:left-4 z-20 flex flex-col items-start gap-1 pointer-events-auto">
               <div
                 ref={joyRef}
                 onPointerDown={handleJoyPointerDown}
                 onPointerMove={handleJoyPointerMove}
                 onPointerUp={handleJoyPointerUp}
                 onPointerCancel={handleJoyPointerUp}
-                className="relative w-28 h-28 rounded-full bg-[#070E1A]/80 border-2 border-cyan-400/35 touch-none flex items-center justify-center"
+                onLostPointerCapture={handleJoyPointerUp}
+                className="relative w-24 h-24 sm:w-28 sm:h-28 rounded-full bg-[#070E1A]/80 border-2 border-cyan-400/35 touch-none flex items-center justify-center"
                 aria-label="Movement joystick"
               >
-                <div className="w-16 h-16 rounded-full border border-cyan-400/20 pointer-events-none" />
+                <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-full border border-cyan-400/20 pointer-events-none" />
                 <div
-                  className="w-11 h-11 rounded-full bg-gradient-to-br from-cyan-400 to-sky-600 border-2 border-white/80 shadow-[0_0_16px_rgba(56,189,248,0.55)] pointer-events-none"
+                  className="w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-gradient-to-br from-cyan-400 to-sky-600 border-2 border-white/80 shadow-[0_0_16px_rgba(56,182,248,0.55)] pointer-events-none"
                   style={{
-                    transform: `translate(${joyKnob.x * 36}px, ${joyKnob.y * 36}px)`,
+                    transform: `translate(${joyKnob.x * 30}px, ${joyKnob.y * 30}px)`,
                   }}
                 />
               </div>
-              <span className="text-[9px] font-bold text-slate-400 tracking-wider pl-1">
+              <span className="hidden sm:inline text-[9px] font-bold text-slate-400 tracking-wider pl-1">
                 MOVE · WASD / STICK
               </span>
             </div>
           )}
 
           {isAlive && securityCamIdx === null && (
-            <div className="absolute bottom-4 right-4 z-20 flex flex-col items-end gap-2.5 pointer-events-auto">
+            <div className="absolute bottom-[max(0.75rem,env(safe-area-inset-bottom))] right-2.5 sm:right-4 z-20 flex flex-col items-end gap-1.5 sm:gap-2.5 pointer-events-auto max-w-[calc(100%-7.75rem)]">
               {emoteMenuOpen && (
                 <div className="flex items-center gap-1.5 rounded-xl bg-[#070E1A]/95 border border-cyan-400/35 p-1.5">
                   {QUICK_EMOTES.map((em) => (
@@ -922,27 +1048,27 @@ export default function SpaceTraitor3DView({
                 </div>
               )}
 
-              <div className="flex items-center gap-2.5">
+              <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2.5">
                 <button
                   type="button"
                   onClick={() => setEmoteMenuOpen((v) => !v)}
-                  className="w-12 h-12 rounded-xl bg-[#070E1A]/90 border border-slate-600/80 text-slate-200 hover:border-cyan-400 flex flex-col items-center justify-center gap-0.5"
+                  className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-[#070E1A]/90 border border-slate-600/80 text-slate-200 hover:border-cyan-400 flex flex-col items-center justify-center gap-0.5 shrink-0"
                 >
                   <Smile className="w-4 h-4" />
-                  <span className="text-[9px] font-extrabold">EMOTE</span>
+                  <span className="text-[8px] sm:text-[9px] font-extrabold">EMOTE</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={handleToggleSprint}
-                  className={`w-12 h-12 rounded-xl border flex flex-col items-center justify-center gap-0.5 ${
+                  className={`w-11 h-11 sm:w-12 sm:h-12 rounded-xl border flex flex-col items-center justify-center gap-0.5 shrink-0 ${
                     sprintActive
                       ? 'bg-cyan-500/25 border-cyan-300 text-cyan-200'
                       : 'bg-[#070E1A]/90 border-slate-600/80 text-slate-200'
                   }`}
                 >
                   <Wind className="w-4 h-4" />
-                  <span className="text-[9px] font-extrabold">SPRINT</span>
+                  <span className="text-[8px] sm:text-[9px] font-extrabold">SPRINT</span>
                 </button>
 
                 <button
@@ -953,14 +1079,14 @@ export default function SpaceTraitor3DView({
                     triggerHaptic(28);
                     void onAction('REPORT_SIGNAL', { beaconId: nearbyBeacon.id });
                   }}
-                  className={`h-12 px-3.5 rounded-xl border font-black text-[11px] flex items-center gap-1.5 ${
+                  className={`h-11 sm:h-12 px-2.5 sm:px-3.5 rounded-xl border font-black text-[10px] sm:text-[11px] flex items-center gap-1 shrink-0 ${
                     nearbyBeacon
                       ? 'bg-amber-500 border-amber-200 text-slate-950 shadow-[0_0_20px_rgba(245,158,11,0.55)]'
                       : 'bg-[#070E1A]/85 border-slate-700 text-slate-500'
                   }`}
                 >
-                  <Megaphone className="w-4 h-4" />
-                  REPORT
+                  <Megaphone className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                  <span>REPORT</span>
                 </button>
 
                 <button
@@ -971,7 +1097,7 @@ export default function SpaceTraitor3DView({
                     busy
                   }
                   onClick={handlePrimaryUse}
-                  className={`h-14 min-w-[92px] px-4 rounded-2xl border-2 font-black text-xs flex items-center justify-center gap-1.5 transition-all ${
+                  className={`h-12 sm:h-14 min-w-[74px] sm:min-w-[92px] px-3 sm:px-4 rounded-2xl border-2 font-black text-[11px] sm:text-xs flex items-center justify-center gap-1 sm:gap-1.5 transition-all shrink-0 ${
                     contextInteractable &&
                     !(contextInteractable.kind === 'MEETING' && contextInteractable.disabledReason)
                       ? contextInteractable.kind === 'FIX_SABOTAGE'
@@ -1251,7 +1377,7 @@ export default function SpaceTraitor3DView({
               ) : (
                 <div className="flex items-center gap-1.5 text-cyan-300">
                   <Sparkles className="w-4 h-4" />
-                  <span>Practice Mode · +{xpAwarded || 25} XP</span>
+                  <span>Friendly Match · +{xpAwarded || 25} XP</span>
                 </div>
               )}
             </div>

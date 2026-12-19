@@ -542,6 +542,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               ...prev,
               charmPoints: msg.receiverCharmReceived,
               charmReceived: msg.receiverCharmReceived,
+              charmLevel:
+                typeof msg.receiverCharmLevel === 'number'
+                  ? Math.max(1, msg.receiverCharmLevel)
+                  : prev.charmLevel,
+              charmTier: msg.receiverCharmTier || prev.charmTier,
             };
           }
           return prev;

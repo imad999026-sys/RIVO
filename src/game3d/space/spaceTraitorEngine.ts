@@ -322,8 +322,10 @@ export class SpaceTraitor3DEngine {
   private sprintHeld = false;
   private camYaw = 0;
   private camPitch = 0.36;
+  private camDesiredDist = 4.9;
   private camCurrentDist = 4.6;
   private securityCamIndex: number | null = null;
+  private spectateTargetUid: string | null = null;
   private currentDofAmount = 0;
 
   private raycaster = new THREE.Raycaster();
@@ -461,6 +463,8 @@ export class SpaceTraitor3DEngine {
         code === 'KeyA' ||
         code === 'KeyS' ||
         code === 'KeyD' ||
+        code === 'KeyQ' ||
+        code === 'KeyE' ||
         code === 'ArrowUp' ||
         code === 'ArrowDown' ||
         code === 'ArrowLeft' ||
@@ -573,7 +577,31 @@ export class SpaceTraitor3DEngine {
 
   public addCameraDrag(deltaYaw: number, deltaPitch: number): void {
     this.camYaw -= deltaYaw;
-    this.camPitch = Math.max(0.14, Math.min(0.88, this.camPitch + deltaPitch));
+    // Normalize yaw cleanly without precision drift
+    if (this.camYaw > Math.PI * 2 || this.camYaw < -Math.PI * 2) {
+      this.camYaw = ((this.camYaw % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+    }
+    this.camPitch = Math.max(0.08, Math.min(1.04, this.camPitch + deltaPitch));
+  }
+
+  public flipCamera180(): void {
+    this.camYaw = (this.camYaw + Math.PI) % (Math.PI * 2);
+  }
+
+  public resetCamera(): void {
+    const localEntry = this.crewEntries.get(this.localUid);
+    // Align camera smoothly behind character facing direction
+    this.camYaw = localEntry ? localEntry.curYaw + Math.PI : 0;
+    this.camPitch = 0.36;
+    this.camDesiredDist = 4.9;
+  }
+
+  public adjustCameraZoom(delta: number): void {
+    this.camDesiredDist = Math.max(2.9, Math.min(6.8, this.camDesiredDist + delta));
+  }
+
+  public getCameraPose(): { yaw: number; pitch: number; dist: number } {
+    return { yaw: this.camYaw, pitch: this.camPitch, dist: this.camDesiredDist };
   }
 
   public setSpeakingUids(uids: Iterable<string>): void {
@@ -586,6 +614,10 @@ export class SpaceTraitor3DEngine {
     } else {
       this.securityCamIndex = index;
     }
+  }
+
+  public setSpectateTarget(uid: string | null): void {
+    this.spectateTargetUid = uid;
   }
 
   public playTaskCompleteSound(): void {
@@ -621,6 +653,12 @@ export class SpaceTraitor3DEngine {
           entry.targetZ = snap.z;
         }
       } else {
+        const snapDist = Math.hypot(snap.x - entry.curX, snap.z - entry.curZ);
+        if (snapDist > 6) {
+          entry.curX = snap.x;
+          entry.curZ = snap.z;
+          entry.curYaw = snap.yaw;
+        }
         entry.targetX = snap.x;
         entry.targetZ = snap.z;
         entry.targetYaw = snap.yaw;
@@ -993,6 +1031,13 @@ export class SpaceTraitor3DEngine {
   private updateExploreGameplay(dt: number, elapsedSec: number, nowMs: number): void {
     this.ship.setExteriorVisible(false);
 
+    if (this.keys.has('KeyQ')) {
+      this.addCameraDrag(-dt * 2.1, 0);
+    }
+    if (this.keys.has('KeyE')) {
+      this.addCameraDrag(dt * 2.1, 0);
+    }
+
     const localEntry = this.crewEntries.get(this.localUid);
     if (localEntry) {
       if (localEntry.alive) {
@@ -1091,6 +1136,10 @@ export class SpaceTraitor3DEngine {
     }
 
     let followTarget = localEntry && localEntry.alive ? localEntry : null;
+    if (!followTarget && this.spectateTargetUid) {
+      const chosen = this.crewEntries.get(this.spectateTargetUid);
+      if (chosen && chosen.alive) followTarget = chosen;
+    }
     if (!followTarget) {
       for (const c of this.crewEntries.values()) {
         if (c.alive) {
@@ -1105,7 +1154,7 @@ export class SpaceTraitor3DEngine {
     const activeRoom = findShipRoomAt(focusX, focusZ);
     this.ship.setVisibleRooms(activeRoom, false);
 
-    const desiredDist = 4.9;
+    const desiredDist = this.camDesiredDist;
     const horizDist = Math.cos(this.camPitch) * desiredDist;
     const vertOffset = 1.65 + Math.sin(this.camPitch) * desiredDist;
 
@@ -1120,14 +1169,25 @@ export class SpaceTraitor3DEngine {
     const fullLen = this.tmpRayDir.length();
     let clampedDist = fullLen;
 
-    if (fullLen > 0.05 && this.ship.wallCollisionMeshes.length > 0) {
+    // Only raycast against currently visible room wall meshes (checking full ancestor chain) so hidden rooms never snap the camera during 360° rotation
+    const visibleWallMeshes = this.ship.wallCollisionMeshes.filter((mesh) => {
+      let cur: THREE.Object3D | null = mesh;
+      while (cur) {
+        if (!cur.visible) return false;
+        cur = cur.parent;
+      }
+      return true;
+    });
+    if (fullLen > 0.05 && visibleWallMeshes.length > 0) {
       this.tmpRayDir.divideScalar(fullLen);
       this.raycaster.set(this.tmpOrigin, this.tmpRayDir);
       this.raycaster.near = 0.25;
       this.raycaster.far = fullLen;
-      const hits = this.raycaster.intersectObjects(this.ship.wallCollisionMeshes, false);
+      const hits = this.raycaster
+        .intersectObjects(visibleWallMeshes, false)
+        .filter((h) => h.distance >= 0.65);
       if (hits.length > 0) {
-        clampedDist = Math.max(1.25, hits[0].distance - 0.38);
+        clampedDist = Math.max(1.45, Math.min(fullLen, hits[0].distance - 0.34));
       }
     }
 
@@ -1135,7 +1195,7 @@ export class SpaceTraitor3DEngine {
     const finalScale = fullLen > 0.01 ? this.camCurrentDist / fullLen : 1;
 
     this.tmpCamTargetPos.lerpVectors(this.tmpOrigin, this.tmpDesiredCam, finalScale);
-    this.tmpCamTargetPos.y = Math.min(3.85, Math.max(1.15, this.tmpCamTargetPos.y));
+    this.tmpCamTargetPos.y = Math.min(3.95, Math.max(1.05, this.tmpCamTargetPos.y));
 
     this.camera.position.lerp(this.tmpCamTargetPos, Math.min(1, dt * 14));
     this.tmpLookAt.set(focusX, 1.38, focusZ);

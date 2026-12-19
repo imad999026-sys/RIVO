@@ -53,6 +53,7 @@ import {
   getStore,
   getWallet,
   hashPassword,
+  isRealHumanUserRecord,
   persistStore,
   sanitizeRoom,
   sendOfficialMessage,
@@ -2933,7 +2934,7 @@ export function countUserUniqueBffBonds(uid: string): number {
     partnerSet.add(tag.partnerUid);
   }
   for (const other of Object.values(store.users)) {
-    if (!other || other.uid === uid || !Array.isArray(other.savedRelationshipTags)) continue;
+    if (!isRealHumanUserRecord(other) || other.uid === uid || !Array.isArray(other.savedRelationshipTags)) continue;
     for (const tag of other.savedRelationshipTags) {
       if (tag.partnerUid === uid) {
         partnerSet.add(other.uid);

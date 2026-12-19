@@ -254,10 +254,9 @@ export function HomeScreen({
     }
   };
 
-  const getOnlineCount = (gameId: string, idx: number): number => {
+  const getOnlineCount = (gameId: string, _idx: number): number => {
     const live = data?.gameOnlineCounts?.[gameId];
-    if (typeof live === 'number' && live > 0) return live;
-    return 12 + ((idx * 7) % 19);
+    return typeof live === 'number' && live > 0 ? live : 0;
   };
 
   const onlineCount = data?.onlineFriendsCount ?? 0;

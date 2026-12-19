@@ -21,8 +21,10 @@ interface PoolBall {
 
 interface PortraitPoolBoardProps {
   arcadeData: Record<string, any>;
+  boardTheme?: string;
   lastAction: string;
   isMyTurn: boolean;
+  myUid?: string;
   busy: boolean;
   activePlayerName: string;
   onAction: (type: string, extra?: Record<string, unknown>) => Promise<void> | void;
@@ -68,7 +70,7 @@ const BALL_COLORS: Record<number, { color: string; stripe: boolean }> = {
   15: { color: '#991B1B', stripe: true },
 };
 
-function createVerticalRack(ballsLeft: number): PoolBall[] {
+function createVerticalRack(): PoolBall[] {
   const cx = TABLE_W / 2;
   const rackApexY = FELT_Y + FELT_H * 0.3;
   const cueY = FELT_Y + FELT_H * 0.76;
@@ -87,16 +89,14 @@ function createVerticalRack(ballsLeft: number): PoolBall[] {
     },
   ];
 
-  // Classic triangle rack pointing downward toward the cue ball
-  const order = [1, 9, 2, 10, 8, 3, 11, 4, 12, 5, 13, 6, 14, 7, 15];
-  const keepCount = Math.max(2, Math.min(15, ballsLeft + 4));
+  // Classic 15-ball triangle rack pointing downward toward the cue ball (8-ball center, solid & stripe back corners)
+  const order = [1, 9, 2, 10, 8, 3, 11, 4, 12, 5, 13, 6, 14, 15, 7];
   let idx = 0;
 
   for (let row = 0; row < 5; row++) {
     for (let col = 0; col <= row; col++) {
       if (idx >= order.length) break;
       const num = order[idx++];
-      if (idx > keepCount && num !== 8) continue;
       const bx = cx + (col - row / 2) * spacing;
       const by = rackApexY - row * (spacing * 0.87);
       const spec = BALL_COLORS[num];
@@ -115,10 +115,35 @@ function createVerticalRack(ballsLeft: number): PoolBall[] {
   return balls;
 }
 
+function hydrateBallsFromServer(serverBalls: unknown): PoolBall[] | null {
+  if (!Array.isArray(serverBalls) || serverBalls.length < 16) return null;
+  const out: PoolBall[] = [];
+  for (const item of serverBalls) {
+    if (!item || typeof item !== 'object') continue;
+    const raw = item as { num?: number; x?: number; y?: number; pocketed?: boolean };
+    const num = Number(raw.num);
+    if (!Number.isFinite(num) || !BALL_COLORS[num]) continue;
+    const spec = BALL_COLORS[num];
+    out.push({
+      num,
+      color: spec.color,
+      stripe: spec.stripe,
+      x: Number.isFinite(Number(raw.x)) ? Number(raw.x) : TABLE_W / 2,
+      y: Number.isFinite(Number(raw.y)) ? Number(raw.y) : TABLE_H / 2,
+      vx: 0,
+      vy: 0,
+      pocketed: Boolean(raw.pocketed),
+    });
+  }
+  return out.length >= 16 ? out : null;
+}
+
 export function PortraitPoolBoard({
   arcadeData,
+  boardTheme,
   lastAction,
   isMyTurn,
+  myUid = '',
   busy,
   activePlayerName,
   onAction,
@@ -130,24 +155,34 @@ export function PortraitPoolBoard({
   const [spin, setSpin] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [bankMode, setBankMode] = useState(false);
   const [isDraggingAim, setIsDraggingAim] = useState(false);
+  const [isDraggingCueBall, setIsDraggingCueBall] = useState(false);
   const [animating, setAnimating] = useState(false);
 
-  const ballsLeft = Number(arcadeData.ballsLeft ?? 7);
+  const ballsLeft = Number(arcadeData.ballsLeft ?? 15);
   const eightUnlocked = Boolean(arcadeData.eightBallUnlocked);
+  const myGroup =
+    myUid && arcadeData.groupsByUid
+      ? (arcadeData.groupsByUid[myUid] as 'SOLIDS' | 'STRIPES' | null) ?? null
+      : null;
+  const hasBallInHand = Boolean(
+    isMyTurn && myUid && arcadeData.ballInHandUid && arcadeData.ballInHandUid === myUid
+  );
 
-  const ballsRef = useRef<PoolBall[]>(createVerticalRack(ballsLeft));
+  const ballsRef = useRef<PoolBall[]>(
+    hydrateBallsFromServer(arcadeData.balls) || createVerticalRack()
+  );
   const lastShotSeqRef = useRef<number>(Number(arcadeData.lastShot?.seq || 0));
 
-  const feltTex = useMemo(() => createFeltCanvas(FELT_W, FELT_H, 808), []);
+  const feltTex = useMemo(() => createFeltCanvas(FELT_W, FELT_H, boardTheme === 'midnight' ? 912 : boardTheme === 'marble' ? 404 : 808), [boardTheme]);
   const railTex = useMemo(
     () =>
       createWoodCanvas(TABLE_W, TABLE_H, {
-        base: '#4C2412',
-        grain: '#271006',
-        highlight: '#7A3E20',
+        base: boardTheme === 'midnight' ? '#1E293B' : boardTheme === 'marble' ? '#334155' : '#4C2412',
+        grain: boardTheme === 'midnight' ? '#0F172A' : boardTheme === 'marble' ? '#1E293B' : '#271006',
+        highlight: boardTheme === 'midnight' ? '#475569' : boardTheme === 'marble' ? '#64748B' : '#7A3E20',
         seed: 311,
       }),
-    []
+    [boardTheme]
   );
   const optionalTexRef = useRef<HTMLImageElement | null>(null);
 
@@ -155,16 +190,23 @@ export function PortraitPoolBoard({
     optionalTexRef.current = loadOptionalTextureImage('bg_pool');
   }, []);
 
+  const activeShotSpinRef = useRef<{ x: number; y: number; appliedOnContact: boolean }>({
+    x: 0,
+    y: 0,
+    appliedOnContact: false,
+  });
+
   const launchVisualShot = useCallback(
     (angleRad: number, shotPower: number, spinX: number, spinY: number) => {
       const cue = ballsRef.current.find((b) => b.num === 0);
       if (!cue) return;
       cue.pocketed = false;
       const speed = 7 + (shotPower / 100) * 16;
-      // Slight English spin curve offset
-      const curvedAngle = angleRad + spinX * 0.08;
+      // Match server simulatePoolPhysicsShot: slight spinX curve at launch, spinY applied on first contact
+      const curvedAngle = angleRad + spinX * 0.065;
       cue.vx = Math.cos(curvedAngle) * speed;
-      cue.vy = Math.sin(curvedAngle) * speed + spinY * 0.6;
+      cue.vy = Math.sin(curvedAngle) * speed;
+      activeShotSpinRef.current = { x: spinX, y: spinY, appliedOnContact: false };
       setAnimating(true);
       playGameCue('strike');
       triggerHaptic(18);
@@ -172,7 +214,16 @@ export function PortraitPoolBoard({
     []
   );
 
-  // Sync opponent's shot animation when arcadeData.lastShot updates
+  // Sync server ball coordinates cleanly when resting (reconciles any drift after physics completes)
+  useEffect(() => {
+    if (animating || isDraggingCueBall) return;
+    const synced = hydrateBallsFromServer(arcadeData.balls);
+    if (synced) {
+      ballsRef.current = synced;
+    }
+  }, [arcadeData.balls, animating, isDraggingCueBall]);
+
+  // Sync opponent's or own shot animation when arcadeData.lastShot updates
   useEffect(() => {
     const shot = arcadeData.lastShot;
     if (!shot || !shot.seq || shot.seq === lastShotSeqRef.current) return;
@@ -290,9 +341,19 @@ export function PortraitPoolBoard({
         ctx.stroke();
       }
 
-      // 5. Aiming Guide Line + Ghost Ball Preview (when resting & my turn)
+      // 5. Aiming Guide Line + Ghost Ball Preview (or Ball-in-Hand halo) when resting & my turn
       const cue = ballsRef.current.find((b) => b.num === 0);
-      if (cue && !cue.pocketed && isMyTurn && !animating) {
+      if (cue && !cue.pocketed && hasBallInHand && !animating) {
+        ctx.save();
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.arc(cue.x, cue.y, BALL_R + 7, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.92)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.restore();
+      }
+      if (cue && !cue.pocketed && isMyTurn && !animating && !hasBallInHand) {
         const dx = Math.cos(aimAngle);
         const dy = Math.sin(aimAngle);
 
@@ -436,7 +497,7 @@ export function PortraitPoolBoard({
       }
 
       // 7. Interactive Wooden Cue Stick (pulls back with power)
-      if (cue && !cue.pocketed && isMyTurn && !animating) {
+      if (cue && !cue.pocketed && isMyTurn && !animating && !hasBallInHand) {
         const pullBack = 14 + (power / 100) * 38;
         const cueLen = 175;
         const bx = cue.x - Math.cos(aimAngle) * pullBack;
@@ -474,6 +535,7 @@ export function PortraitPoolBoard({
       if (!animating) return;
       physicsFrames += 1;
       const active = ballsRef.current.filter((b) => !b.pocketed);
+      const shotSpin = activeShotSpinRef.current;
       let maxV = 0;
 
       for (const b of active) {
@@ -484,20 +546,24 @@ export function PortraitPoolBoard({
         if (Math.abs(b.vx) < 0.06) b.vx = 0;
         if (Math.abs(b.vy) < 0.06) b.vy = 0;
 
-        // Cushion bounces
+        // Cushion bounces (matching server English spinX rail deflection)
         if (b.x - BALL_R < FELT_X) {
           b.x = FELT_X + BALL_R;
           b.vx = Math.abs(b.vx) * 0.85;
+          if (b.num === 0 && shotSpin.x !== 0) b.vy += shotSpin.x * 1.4;
         } else if (b.x + BALL_R > FELT_X + FELT_W) {
           b.x = FELT_X + FELT_W - BALL_R;
           b.vx = -Math.abs(b.vx) * 0.85;
+          if (b.num === 0 && shotSpin.x !== 0) b.vy -= shotSpin.x * 1.4;
         }
         if (b.y - BALL_R < FELT_Y) {
           b.y = FELT_Y + BALL_R;
           b.vy = Math.abs(b.vy) * 0.85;
+          if (b.num === 0 && shotSpin.x !== 0) b.vx += shotSpin.x * 1.4;
         } else if (b.y + BALL_R > FELT_Y + FELT_H) {
           b.y = FELT_Y + FELT_H - BALL_R;
           b.vy = -Math.abs(b.vy) * 0.85;
+          if (b.num === 0 && shotSpin.x !== 0) b.vx -= shotSpin.x * 1.4;
         }
 
         // Check 6 pockets
@@ -526,6 +592,7 @@ export function PortraitPoolBoard({
         for (let j = i + 1; j < active.length; j++) {
           const a = active[i];
           const b = active[j];
+          if (a.pocketed || b.pocketed) continue;
           const dx = b.x - a.x;
           const dy = b.y - a.y;
           const d = Math.hypot(dx, dy);
@@ -545,25 +612,70 @@ export function PortraitPoolBoard({
               a.vy -= imp * ny;
               b.vx += imp * nx;
               b.vy += imp * ny;
+              // Match server follow/draw spinY on first cue-ball contact
+              if (!shotSpin.appliedOnContact && (a.num === 0 || b.num === 0) && Math.abs(shotSpin.y) > 0.05) {
+                shotSpin.appliedOnContact = true;
+                const cueBody = a.num === 0 ? a : b;
+                const dir = a.num === 0 ? 1 : -1;
+                cueBody.vx += nx * dir * shotSpin.y * imp * 0.28;
+                cueBody.vy += ny * dir * shotSpin.y * imp * 0.28;
+              }
             }
           }
         }
       }
 
-      if (maxV < 0.16 || physicsFrames > 140) {
+      if (maxV < 0.16 || physicsFrames >= 155) {
         physicsFrames = 0;
         setAnimating(false);
       }
     };
 
-    const loop = () => {
-      stepPhysics();
+    const FIXED_STEP_MS = 1000 / 60;
+    let lastNow = performance.now();
+    let accumulatorMs = 0;
+
+    const loop = (now: number) => {
+      const dtMs = Math.min(50, Math.max(0, now - lastNow));
+      lastNow = now;
+      if (animating) {
+        accumulatorMs += dtMs;
+        while (accumulatorMs >= FIXED_STEP_MS) {
+          stepPhysics();
+          accumulatorMs -= FIXED_STEP_MS;
+        }
+      } else {
+        accumulatorMs = 0;
+      }
       drawTable();
       rafId = window.requestAnimationFrame(loop);
     };
     rafId = window.requestAnimationFrame(loop);
     return () => window.cancelAnimationFrame(rafId);
-  }, [aimAngle, power, spin, isMyTurn, animating, feltTex, railTex, caps.maxDpr]);
+  }, [aimAngle, power, spin, isMyTurn, hasBallInHand, animating, feltTex, railTex, caps.maxDpr]);
+
+  const placeCuePreviewFromPointer = (e: React.PointerEvent<HTMLCanvasElement>): { x: number; y: number } | null => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const rawX = ((e.clientX - rect.left) / rect.width) * TABLE_W;
+    const rawY = ((e.clientY - rect.top) / rect.height) * TABLE_H;
+    const minX = FELT_X + BALL_R + 2;
+    const maxX = FELT_X + FELT_W - BALL_R - 2;
+    const minY = FELT_Y + BALL_R + 2;
+    const maxY = FELT_Y + FELT_H - BALL_R - 2;
+    const x = Math.max(minX, Math.min(maxX, rawX));
+    const y = Math.max(minY, Math.min(maxY, rawY));
+    const overlaps = ballsRef.current.some(
+      (b) => b.num !== 0 && !b.pocketed && Math.hypot(b.x - x, b.y - y) < BALL_R * 2.1
+    );
+    if (overlaps) return null;
+    const cue = ballsRef.current.find((b) => b.num === 0);
+    if (cue) {
+      cue.x = x;
+      cue.y = y;
+      cue.pocketed = false;
+    }
+    return { x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100 };
+  };
 
   const updateAimFromPointer = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -591,27 +703,36 @@ export function PortraitPoolBoard({
   };
 
   const handleShoot = async () => {
-    if (!isMyTurn || busy || animating) return;
+    if (!isMyTurn || busy || animating || hasBallInHand) return;
     const angleDeg = Math.round(((aimAngle * 180) / Math.PI + 90) * 10) / 10;
+    const prevSeq = lastShotSeqRef.current;
+    lastShotSeqRef.current = Number(arcadeData.lastShot?.seq || 0) + 1;
     launchVisualShot(aimAngle, power, spin.x, spin.y);
-    await onAction('SHOOT', {
-      angle: angleDeg,
-      power,
-      spinX: spin.x,
-      spinY: spin.y,
-      shotType: bankMode ? 'BANK' : 'CLEAN',
-    });
+    try {
+      await onAction('SHOOT', {
+        angle: angleDeg,
+        power,
+        spinX: spin.x,
+        spinY: spin.y,
+        shotType: bankMode ? 'BANK' : 'CLEAN',
+      });
+    } catch {
+      lastShotSeqRef.current = prevSeq;
+      const synced = hydrateBallsFromServer(arcadeData.balls);
+      if (synced) ballsRef.current = synced;
+      setAnimating(false);
+    }
   };
 
   return (
-    <div className="w-full flex flex-col items-center gap-2">
+    <div className="w-full flex flex-col items-center gap-2 max-w-full">
       {/* VERTICAL 6-POCKET POOL TABLE + SIDE SPIN/POWER HUD */}
-      <div className="w-full flex items-center justify-center gap-2 px-1">
+      <div className="w-full flex items-center justify-center gap-1.5 sm:gap-2 px-1">
         {/* Vertical Table Canvas */}
         <div
-          className="relative rounded-[20px] overflow-hidden shadow-[0_18px_44px_rgba(0,0,0,0.82)] ring-1 ring-amber-200/25 shrink-0"
+          className="relative rounded-[20px] overflow-hidden shadow-[0_18px_44px_rgba(0,0,0,0.82)] ring-1 ring-amber-200/25 shrink-0 max-w-[calc(100%-74px)]"
           style={{
-            height: 'min(52dvh, 410px)',
+            height: 'min(49dvh, 410px)',
             aspectRatio: `${TABLE_W} / ${TABLE_H}`,
           }}
         >
@@ -620,20 +741,60 @@ export function PortraitPoolBoard({
             onPointerDown={(e) => {
               if (!isMyTurn || busy || animating) return;
               e.currentTarget.setPointerCapture(e.pointerId);
+              if (hasBallInHand) {
+                setIsDraggingCueBall(true);
+                placeCuePreviewFromPointer(e);
+                return;
+              }
               setIsDraggingAim(true);
               updateAimFromPointer(e);
             }}
             onPointerMove={(e) => {
+              if (isDraggingCueBall) {
+                placeCuePreviewFromPointer(e);
+                return;
+              }
               if (!isDraggingAim) return;
               updateAimFromPointer(e);
             }}
-            onPointerUp={() => setIsDraggingAim(false)}
-            onPointerCancel={() => setIsDraggingAim(false)}
+            onPointerUp={(e) => {
+              if (isDraggingCueBall) {
+                setIsDraggingCueBall(false);
+                const placed = placeCuePreviewFromPointer(e);
+                const cue = ballsRef.current.find((b) => b.num === 0);
+                const finalPt = placed || (cue ? { x: cue.x, y: cue.y } : null);
+                if (finalPt) {
+                  void onAction('PLACE_CUE_BALL', { x: finalPt.x, y: finalPt.y });
+                }
+                return;
+              }
+              setIsDraggingAim(false);
+            }}
+            onPointerCancel={() => {
+              setIsDraggingAim(false);
+              setIsDraggingCueBall(false);
+            }}
             className="w-full h-full block touch-none cursor-crosshair"
           />
 
-          <div className="pointer-events-none absolute top-1.5 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-md bg-black/60 backdrop-blur-sm border border-emerald-300/25 text-[9px] font-extrabold text-emerald-100 whitespace-nowrap">
-            {eightUnlocked ? '8-Ball Unlocked!' : `Balls Left: ${ballsLeft}`}
+          <div className="pointer-events-none absolute top-1.5 left-1/2 -translate-x-1/2 px-2.5 py-0.5 rounded-md bg-black/70 backdrop-blur-sm border border-emerald-300/30 text-[10px] font-extrabold text-emerald-100 whitespace-nowrap flex items-center gap-1.5">
+            {hasBallInHand ? (
+              <span className="text-sky-300">Ball in Hand · Tap table to place cue</span>
+            ) : (
+              <>
+                <span>
+                  {myGroup === 'SOLIDS'
+                    ? 'Solids (1–7)'
+                    : myGroup === 'STRIPES'
+                      ? 'Stripes (9–15)'
+                      : 'Open Table'}
+                </span>
+                <span className="text-white/40">•</span>
+                <span className={eightUnlocked ? 'text-amber-300' : 'text-emerald-200'}>
+                  {eightUnlocked ? '8-Ball Ready!' : `${ballsLeft} Balls`}
+                </span>
+              </>
+            )}
           </div>
         </div>
 
@@ -708,20 +869,30 @@ export function PortraitPoolBoard({
           <p className="text-[11px] font-extrabold text-emerald-200 truncate flex items-center gap-1">
             <Crosshair className="w-3 h-3 text-emerald-300 shrink-0" />
             <span>
-              {isMyTurn ? 'Drag table to aim cue' : `${activePlayerName}'s shot`}
+              {hasBallInHand
+                ? 'Tap table to place cue ball'
+                : isMyTurn
+                  ? 'Drag table to aim cue'
+                  : `${activePlayerName}'s shot`}
             </span>
           </p>
-          <p className="text-[10px] text-slate-400 truncate">{lastAction}</p>
+          <p className="text-[10px] text-slate-300 truncate">
+            {/foul|illegal|scratch/i.test(lastAction) ? (
+              <span className="text-rose-300 font-bold">{lastAction}</span>
+            ) : (
+              lastAction
+            )}
+          </p>
         </div>
 
         <button
           type="button"
-          disabled={!isMyTurn || busy || animating}
+          disabled={!isMyTurn || busy || animating || hasBallInHand}
           onClick={() => {
             setBankMode((v) => !v);
             playGameCue('step');
           }}
-          className={`h-11 px-2.5 rounded-xl border text-[11px] font-extrabold inline-flex items-center gap-1 shrink-0 transition cursor-pointer active:scale-95 ${
+          className={`min-h-[44px] h-11 px-3 rounded-xl border text-[11px] font-extrabold inline-flex items-center gap-1 shrink-0 transition cursor-pointer active:scale-95 ${
             bankMode
               ? 'bg-sky-500/25 border-sky-400 text-sky-100'
               : 'bg-[#132138] border-white/10 text-slate-300'
@@ -733,10 +904,10 @@ export function PortraitPoolBoard({
 
         <button
           type="button"
-          disabled={!isMyTurn || busy || animating}
+          disabled={!isMyTurn || busy || animating || hasBallInHand}
           onClick={() => void handleShoot()}
-          className={`h-11 px-4 rounded-xl font-black text-xs tracking-wide border inline-flex items-center gap-1.5 shrink-0 transition active:scale-95 ${
-            isMyTurn && !busy && !animating
+          className={`min-h-[44px] h-11 px-4 rounded-xl font-black text-xs tracking-wide border inline-flex items-center gap-1.5 shrink-0 transition active:scale-95 ${
+            isMyTurn && !busy && !animating && !hasBallInHand
               ? 'bg-gradient-to-b from-emerald-400 to-emerald-600 text-slate-950 border-emerald-200/80 shadow-[0_8px_22px_rgba(16,185,129,0.42)] cursor-pointer'
               : 'bg-[#142238] text-slate-400 border-white/10 cursor-not-allowed'
           }`}

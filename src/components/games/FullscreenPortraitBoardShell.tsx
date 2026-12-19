@@ -6,6 +6,9 @@ import {
   LogOut,
   Menu,
   MessageSquare,
+  Pause,
+  Play,
+  RotateCcw,
   Send,
   Smartphone,
   Smile,
@@ -60,6 +63,11 @@ interface FullscreenPortraitBoardShellProps {
   voice?: GameMatchVoiceController;
   voicePlayers?: GameVoicePlayerRef[];
   matchEnded?: boolean;
+  isPaused?: boolean;
+  isHost?: boolean;
+  onPauseMatch?: () => void | Promise<void>;
+  onResumeMatch?: () => void | Promise<void>;
+  onRestartMatch?: () => void | Promise<void>;
   children: (controls: PortraitShellControls) => React.ReactNode;
 }
 
@@ -93,6 +101,11 @@ export function FullscreenPortraitBoardShell({
   voice,
   voicePlayers = [],
   matchEnded = false,
+  isPaused = false,
+  isHost = false,
+  onPauseMatch,
+  onResumeMatch,
+  onRestartMatch,
   children,
 }: FullscreenPortraitBoardShellProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -355,13 +368,13 @@ export function FullscreenPortraitBoardShell({
       {/* Portrait Phone Stage (360-430px centered on larger viewports, full width on mobile) */}
       <div className="relative w-full max-w-[430px] h-full flex flex-col overflow-hidden">
         {/* SLIM TOP BAR (menu, room chip, prize chip, timer) */}
-        <header className="shrink-0 h-11 px-2.5 flex items-center justify-between gap-1.5 bg-[#09111F]/90 border-b border-white/[0.08] backdrop-blur-md z-30">
+        <header className="shrink-0 h-12 px-2.5 flex items-center justify-between gap-1.5 bg-[#09111F]/90 border-b border-white/[0.08] backdrop-blur-md z-30">
           <div className="flex items-center gap-1.5 min-w-0">
             <button
               type="button"
               onClick={() => setMenuOpen((prev) => !prev)}
               aria-label="Match menu"
-              className="w-8 h-8 rounded-lg bg-[#132036] hover:bg-[#1B2D4B] border border-white/10 flex items-center justify-center text-slate-200 cursor-pointer active:scale-95 shrink-0"
+              className="w-9 h-9 rounded-lg bg-[#132036] hover:bg-[#1B2D4B] border border-white/10 flex items-center justify-center text-slate-200 cursor-pointer active:scale-95 shrink-0"
             >
               <Menu className="w-4 h-4" />
             </button>
@@ -370,7 +383,7 @@ export function FullscreenPortraitBoardShell({
               type="button"
               onClick={handleCopyCode}
               title={`Copy room code ${roomCode}`}
-              className="h-7 px-2 rounded-lg bg-[#111D31] border border-white/10 flex items-center gap-1 text-[11px] font-bold text-slate-200 hover:border-sky-400/40 transition cursor-pointer shrink-0"
+              className="h-9 px-2.5 rounded-lg bg-[#111D31] border border-white/10 flex items-center gap-1 text-[11px] font-bold text-slate-200 hover:border-sky-400/40 transition cursor-pointer shrink-0"
             >
               <span className="font-mono-num tracking-wider text-sky-300">{roomCode}</span>
               {copiedCode ? (
@@ -405,6 +418,22 @@ export function FullscreenPortraitBoardShell({
                 </>
               )}
             </div>
+
+            {/* Host Pause/Resume button */}
+            {!matchEnded && isHost && (onPauseMatch || onResumeMatch) && (
+              <button
+                type="button"
+                onClick={() => void (isPaused ? onResumeMatch?.() : onPauseMatch?.())}
+                aria-label={isPaused ? 'Resume match' : 'Pause match'}
+                className={`w-7 h-7 rounded-lg border flex items-center justify-center cursor-pointer active:scale-95 shrink-0 ${
+                  isPaused
+                    ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200'
+                    : 'bg-[#111D31] hover:bg-[#1B2D4B] border-white/10 text-amber-200'
+                }`}
+              >
+                {isPaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
+              </button>
+            )}
 
             {/* Timer chip */}
             <div
@@ -461,6 +490,33 @@ export function FullscreenPortraitBoardShell({
                     {em}
                   </button>
                 ))}
+              </div>
+            </div>
+          )}
+
+          {/* GAME PAUSED OVERLAY */}
+          {isPaused && !matchEnded && (
+            <div className="absolute inset-0 z-40 bg-black/70 backdrop-blur-xs flex items-center justify-center p-5">
+              <div className="w-full max-w-[290px] rounded-2xl bg-[#0D172A] border border-amber-400/40 p-5 text-center shadow-2xl space-y-3">
+                <div className="w-11 h-11 mx-auto rounded-xl bg-amber-500/20 border border-amber-400/45 flex items-center justify-center">
+                  <Pause className="w-5 h-5 text-amber-300" />
+                </div>
+                <h3 className="text-base font-extrabold text-white">Match Paused</h3>
+                <p className="text-xs text-slate-300">
+                  {isHost
+                    ? 'Timers are frozen. Resume when everyone is ready.'
+                    : 'Waiting for the room host to resume the match.'}
+                </p>
+                {isHost && onResumeMatch && (
+                  <button
+                    type="button"
+                    onClick={() => void onResumeMatch()}
+                    className="w-full h-10 rounded-xl bg-gradient-to-r from-emerald-500 to-emerald-400 text-slate-950 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Play className="w-4 h-4 fill-current" />
+                    Resume Match
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -524,6 +580,20 @@ export function FullscreenPortraitBoardShell({
                   {hapticsEnabled ? 'ON' : 'OFF'}
                 </span>
               </button>
+
+              {!matchEnded && isHost && mode === 'FREE' && onRestartMatch && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    void onRestartMatch();
+                  }}
+                  className="w-full h-9 px-3 rounded-xl bg-[#132138] hover:bg-[#1A2D4B] border border-white/10 flex items-center justify-center gap-2 text-xs font-bold text-amber-200 cursor-pointer"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  Restart Match
+                </button>
+              )}
 
               <button
                 type="button"
@@ -610,7 +680,7 @@ export function FullscreenPortraitBoardShell({
                   e.preventDefault();
                   void handleSubmitChat();
                 }}
-                className="shrink-0 p-2.5 border-t border-white/10 flex items-center gap-2"
+                className="shrink-0 p-2.5 pb-safe border-t border-white/10 flex items-center gap-2"
               >
                 <input
                   type="text"

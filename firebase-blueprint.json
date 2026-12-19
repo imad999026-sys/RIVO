@@ -269,7 +269,7 @@
       "type": "object",
       "properties": {
         "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "type": { "type": "string", "enum": ["FRIEND_REQUEST", "MESSAGE", "ROOM_INVITE", "GIFT", "VIP", "EVENT", "SYSTEM"] },
+        "type": { "type": "string", "enum": ["FRIEND_REQUEST", "MESSAGE", "ROOM_INVITE", "GIFT", "VIP", "EVENT", "SYSTEM", "PAYMENT", "SUPPORT", "ADMIN"] },
         "title": { "type": "string", "maxLength": 120 },
         "body": { "type": "string", "maxLength": 400 },
         "isRead": { "type": "boolean" },
@@ -283,7 +283,7 @@
       "type": "object",
       "properties": {
         "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "role": { "type": "string", "enum": ["SUPER_ADMIN", "FINANCE_ADMIN", "MODERATOR", "GIFT_MANAGER", "EVENT_MANAGER"] },
+        "role": { "type": "string", "enum": ["SUPER_ADMIN", "ADMIN", "FINANCE_ADMIN", "MODERATOR", "SUPPORT_STAFF", "GIFT_MANAGER", "EVENT_MANAGER"] },
         "assignedBy": { "type": "string", "maxLength": 128 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

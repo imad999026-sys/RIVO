@@ -804,7 +804,8 @@ export function ChatsScreen({
     setError(null);
     try {
       const cleanName = newGroupName.trim().slice(0, 56);
-      const cleanTag = (newGroupTag.trim() || cleanName.slice(0, 4)).toUpperCase().slice(0, 10);
+      const rawTag = (newGroupTag.trim() || cleanName.replace(/\s+/g, '').slice(0, 4)).toUpperCase().slice(0, 10);
+      const cleanTag = rawTag.length >= 2 ? rawTag : (rawTag + 'RV').slice(0, 2);
       const cleanDesc = newGroupDesc.trim().slice(0, 260) || 'RIVO Group Conversation';
       const ref = await addDoc(collection(db, 'communities'), {
         name: cleanName,
@@ -880,7 +881,7 @@ export function ChatsScreen({
       (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
     );
     return (
-      <div className="flex flex-col h-[calc(100vh-7.5rem)] lg:h-[calc(100vh-3.5rem)] rounded-2xl bg-[#111A28] border border-[#24364A] overflow-hidden">
+      <div className="flex flex-col h-[calc(100dvh-7.5rem)] lg:h-[calc(100dvh-3.5rem)] rounded-2xl bg-[#111A28] border border-[#24364A] overflow-hidden">
         <header className="px-4 py-3 bg-[#0B1220] border-b border-[#24364A] flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <button
@@ -981,7 +982,7 @@ export function ChatsScreen({
       : `[${activeThread.community.tag}] · ${activeThread.community.memberCount} members`;
 
     return (
-      <div className="flex flex-col h-[calc(100vh-7.5rem)] lg:h-[calc(100vh-3.5rem)] rounded-2xl bg-[#111A28] border border-[#24364A] overflow-hidden">
+      <div className="flex flex-col h-[calc(100dvh-7.5rem)] lg:h-[calc(100dvh-3.5rem)] rounded-2xl bg-[#111A28] border border-[#24364A] overflow-hidden">
         {/* Conversation Header */}
         <header className="px-4 py-3 bg-[#0B1220] border-b border-[#24364A] flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
@@ -1157,15 +1158,24 @@ export function ChatsScreen({
                             </p>
                           </div>
                         </div>
-                        <div className="grid grid-cols-2 gap-2 pt-2 border-t border-white/10">
+                        <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/10 text-[11px]">
+                          <span className="text-[#91A1B5] font-medium">Original Price</span>
+                          <span className="inline-flex items-center gap-1 font-bold font-mono-num tabular-nums text-white">
+                            <CoinIcon size="xs" className="shrink-0" />
+                            <span>{giftCard.totalCoins.toLocaleString()}</span>
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
                           <div className="min-w-0 rounded-xl bg-white/[0.05] px-2.5 py-1.5 flex items-center gap-1.5">
                             <CoinIcon size="xs" className="shrink-0" />
                             <div className="min-w-0 flex flex-wrap items-baseline gap-x-1 leading-tight">
                               <span className="text-[10px] font-semibold text-[#FCE3A1]/90 whitespace-nowrap">
-                                RIVO Coins
+                                Coin Reward
                               </span>
                               <span className="text-[12px] font-bold font-mono-num tabular-nums text-[#F5C542] whitespace-nowrap">
-                                +{(giftCard.rivoCoinsAwarded ?? 0).toLocaleString()}
+                                {(giftCard.rivoCoinsAwarded ?? 0) > 0
+                                  ? `+${(giftCard.rivoCoinsAwarded ?? 0).toLocaleString()}`
+                                  : '0'}
                               </span>
                             </div>
                           </div>
@@ -1311,7 +1321,7 @@ export function ChatsScreen({
         {/* Composer */}
         <form
           onSubmit={isPrivate ? handleSendPrivateMessage : handleSendGroupMessage}
-          className="p-3 bg-[#0B1220] border-t border-[#24364A] flex items-center gap-2 shrink-0"
+          className="px-2.5 sm:px-3 pt-2.5 pb-[max(0.65rem,env(safe-area-inset-bottom))] bg-[#0B1220] border-t border-[#24364A] flex items-center gap-1.5 sm:gap-2 shrink-0"
         >
           {isPrivate && (
             <>
@@ -1319,7 +1329,7 @@ export function ChatsScreen({
                 type="button"
                 onClick={() => void handleVoiceNote()}
                 aria-label={isRecordingVoice ? 'Stop and send voice note' : 'Record voice note'}
-                className={`min-h-[44px] min-w-[44px] rounded-xl border flex items-center justify-center shrink-0 cursor-pointer ${
+                className={`min-h-[42px] min-w-[42px] sm:min-h-[44px] sm:min-w-[44px] rounded-xl border flex items-center justify-center shrink-0 cursor-pointer ${
                   isRecordingVoice
                     ? 'bg-red-500/20 border-red-400 text-red-200'
                     : 'bg-[#111A28] border-[#24364A] text-[#C7D0DA] hover:text-white'
@@ -1332,7 +1342,7 @@ export function ChatsScreen({
                 onClick={() => setShowGiftSheet(true)}
                 aria-label="Send gift in private chat"
                 title="Send RIVO Gift"
-                className="min-h-[44px] min-w-[44px] rounded-xl bg-gradient-to-br from-[#F5C451] via-[#E5A72B] to-[#C27803] text-[#140921] border border-[#FCE3A1]/70 flex items-center justify-center shrink-0 shadow-[0_0_14px_rgba(245,196,81,0.32)] hover:brightness-110 active:scale-95 transition cursor-pointer"
+                className="min-h-[42px] min-w-[42px] sm:min-h-[44px] sm:min-w-[44px] rounded-xl bg-gradient-to-br from-[#F5C451] via-[#E5A72B] to-[#C27803] text-[#140921] border border-[#FCE3A1]/70 flex items-center justify-center shrink-0 shadow-[0_0_14px_rgba(245,196,81,0.32)] hover:brightness-110 active:scale-95 transition cursor-pointer"
               >
                 <Gift className="w-4 h-4" />
               </button>
@@ -1342,7 +1352,7 @@ export function ChatsScreen({
             cooldownUntilMs={lastEmoteSentAt + EMOTE_COOLDOWN_MS}
             active={showEmotePicker}
             onClick={() => setShowEmotePicker((p) => !p)}
-            size={44}
+            size={42}
             title="Emotes"
           />
           <input
@@ -1352,13 +1362,13 @@ export function ChatsScreen({
             placeholder={
               isPrivate ? `Message ${activeThread.peerName}...` : `Message ${activeThread.community.name}...`
             }
-            className="flex-1 h-11 px-4 rounded-xl bg-[#111A28] border border-[#24364A] text-sm text-white placeholder:text-[#91A1B5]/70 focus:outline-none focus:border-[#087FFF]"
+            className="flex-1 min-w-0 h-11 px-3 sm:px-4 rounded-xl bg-[#111A28] border border-[#24364A] text-sm text-white placeholder:text-[#91A1B5]/70 focus:outline-none focus:border-[#087FFF]"
           />
           <button
             type="submit"
             disabled={!composerText.trim()}
             aria-label="Send message"
-            className="min-h-[44px] min-w-[44px] rounded-xl rivo-electric-gradient text-white flex items-center justify-center disabled:opacity-40 shrink-0 cursor-pointer"
+            className="min-h-[42px] min-w-[42px] sm:min-h-[44px] sm:min-w-[44px] rounded-xl rivo-electric-gradient text-white flex items-center justify-center disabled:opacity-40 shrink-0 cursor-pointer"
           >
             <Send className="w-4 h-4" />
           </button>

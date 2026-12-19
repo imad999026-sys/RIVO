@@ -1,22 +1,31 @@
 import crypto from 'crypto';
 import {
+  BOARD_THEME_CATALOG,
+  CHESS_TIME_CONTROLS,
   DAILY_GAME_MISSIONS,
+  FISHING_LOCATION_CATALOG,
+  FISHING_ROD_CATALOG,
+  FISHING_SPECIES_CATALOG,
   GAME_MODE_RULES,
   GAME_PLATFORM_FEE_RATE,
+  KART_POWERUP_CATALOG,
+  KART_TRACK_CATALOG,
   LUDO_RULES_CONFIG,
   PLAY_TOGETHER_GAMES,
   PLAY_TOGETHER_GAME_MAP,
   QUIZ_BATTLE_QUESTIONS,
   calculateGamePrizePool,
   calculatePaidPrizeDistribution,
-  getPresetVoxelForSlot,
+  getResolvedGameRule,
   sanitizeVoxelCharacterConfig,
+  type KartPowerupType,
   type PaidPrizePayoutEntry,
   type PlayTogetherGameId,
   type QuizBattleQuestion,
   type VoxelCharacterConfig,
 } from '../src/config/gamesConfig.ts';
 import { EMOTES_CATALOG } from '../src/config/emotesConfig.ts';
+import type { GameSuspiciousActivityRecord, UserPerGameStats } from '../src/types/rivo.ts';
 import {
   appendCoinLedger,
   awardServerFreeCoins,
@@ -25,21 +34,31 @@ import {
   persistStore,
   recordUserTaskActivity,
 } from './store.ts';
+import { type RaceCarSelection } from '../src/config/kartGarageConfig.ts';
 import {
-  getKartCarSpec,
-  type RaceCarSelection,
-} from '../src/config/kartGarageConfig.ts';
-import {
+  KART_ITEM_BOX_SPOTS,
   KART_RACE_TOTAL_LAPS,
   KART_TRACK_CHECKPOINTS,
   KART_TRACK_CHECKPOINT_COUNT,
   KART_TRACK_HALF_WIDTH,
-  KART_TRACK_LENGTH_METERS,
-  getInterpolatedTrackPose,
   getStartingGridSlotPose,
   projectPointOntoTrack,
 } from '../src/config/kartTrackConfig.ts';
 import { getRaceCarSelectionForUser } from './kartGarageService.ts';
+import {
+  createChessState,
+  executeChessMove,
+  getLiveChessRemainingClocks,
+  performChessUndo,
+  syncChessClockTick,
+  type ChessEngineState,
+} from './chessEngine.ts';
+import {
+  createCarromState,
+  getCarromBaselineForPlayer,
+  simulateCarromShot,
+  type CarromState,
+} from './carromEngine.ts';
 import {
   buildSpaceTraitorMovementSnapshot,
   createSpaceTraitorState,
@@ -138,6 +157,10 @@ export interface QuizBattleState {
   roundDurationMs: number;
   questions: QuizBattleQuestion[];
   answersByRound: Record<number, Record<string, QuizRoundAnswer>>;
+  streakByUid: Record<string, number>;
+  category: string;
+  difficulty: string;
+  dailyChallenge: boolean;
   lastSummary: string;
   winnerUid: string | null;
 }
@@ -151,6 +174,15 @@ export interface ArcadeGameState {
   lastAction: string;
   winnerUid: string | null;
   data: Record<string, any>;
+}
+
+export interface KartItemBoxState {
+  id: string;
+  x: number;
+  z: number;
+  yaw: number;
+  active: boolean;
+  respawnAtMs: number;
 }
 
 export interface KartRaceRacerState {
@@ -167,6 +199,11 @@ export interface KartRaceRacerState {
   steer: number;
   drifting: boolean;
   nitroActive: boolean;
+  heldItem: KartPowerupType | null;
+  turboUntilMs: number;
+  shieldUntilMs: number;
+  slowedUntilMs: number;
+  itemsUsed: number;
   lap: number;
   nextCheckpoint: number;
   passedCheckpointsOnLap: number;
@@ -181,14 +218,33 @@ export interface KartRaceRacerState {
 
 export interface KartRaceRoomState {
   phase: 'COUNTDOWN' | 'RACING' | 'FINISHED';
+  trackId: string;
   totalLaps: number;
   countdownEndsAtMs: number;
   raceStartedAtMs: number;
   firstFinishAtMs: number | null;
   finishGraceMs: number;
   racers: Record<string, KartRaceRacerState>;
+  itemBoxes: KartItemBoxState[];
+  lastItemEvent: { seq: number; uid: string; username: string; item: KartPowerupType; atMs: number } | null;
   finishOrder: string[];
   liveOrder: string[];
+}
+
+export interface GameRoomSettings {
+  trackId?: string;
+  boardTheme?: string;
+  timeControlId?: string;
+  allowUndo?: boolean;
+  quizCategory?: string;
+  quizDifficulty?: string;
+  dailyChallenge?: boolean;
+  ludoExitRule?: 'SIX_ONLY' | 'ONE_OR_SIX';
+  ludoFastCaptureBonus?: boolean;
+  fishingLocationId?: string;
+  fishingRodId?: string;
+  enableItems?: boolean;
+  totalLaps?: number;
 }
 
 export interface GameRoomRecord {
@@ -207,27 +263,39 @@ export interface GameRoomRecord {
   timeLimitSec: number;
   isPractice: boolean;
   isPrivate: boolean;
+  isLocked: boolean;
+  voiceEnabled: boolean;
   hasPassword: boolean;
   passwordHash: string | null;
+  settings: GameRoomSettings;
   hostUid: string;
   status: GameRoomStatus;
   players: GameRoomPlayer[];
   invitedUids: string[];
+  kickedUids: string[];
   lobbyMessages: GameLobbyChatMessage[];
   lobbyEmotes: GameLobbyEmoteEvent[];
   ludo: LudoGameState | null;
   quiz: QuizBattleState | null;
   arcade: ArcadeGameState | null;
+  chess: ChessEngineState | null;
+  carrom: CarromState | null;
   kartRace: KartRaceRoomState | null;
   spaceTraitor: SpaceTraitorRoomState | null;
   winnerUid: string | null;
   winnerName: string | null;
+  isDraw?: boolean;
+  tiedWinnerUids?: string[];
+  isPaused?: boolean;
+  pausedAtMs?: number | null;
+  pausedByUid?: string | null;
   payoutCoins: number;
   payouts: PaidPrizePayoutEntry[];
   streakBonusCoins: number;
   winnerStreakCount: number;
   xpAwardedByUid: Record<string, number>;
   cancelReason: string | null;
+  syncSeq: number;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
@@ -245,6 +313,33 @@ export interface WeeklyLeaderEntry {
 }
 
 const liveGameRooms = new Map<string, GameRoomRecord>();
+
+type BotStepBroadcaster = (roomId: string) => void;
+type BotStepLockRunner = <T>(fn: () => T) => Promise<T>;
+let onBotStepBroadcast: BotStepBroadcaster | null = null;
+let onBotStepRunLocked: BotStepLockRunner | null = null;
+const botStepTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+export function bumpRoomSync(room: GameRoomRecord, nowIso = new Date().toISOString()) {
+  room.syncSeq = (room.syncSeq || 1) + 1;
+  room.updatedAt = nowIso;
+}
+
+export function clearBotTurnTimer(roomId: string) {
+  const existing = botStepTimers.get(roomId);
+  if (existing) {
+    clearTimeout(existing);
+    botStepTimers.delete(roomId);
+  }
+}
+
+export function registerBotStepBroadcaster(
+  fn: BotStepBroadcaster | null,
+  lockRunner?: BotStepLockRunner | null
+) {
+  onBotStepBroadcast = fn;
+  onBotStepRunLocked = lockRunner ?? null;
+}
 
 const LUDO_COLORS: LudoColor[] = ['red', 'blue', 'green', 'yellow'];
 const LUDO_START_OFFSETS: Record<LudoColor, number> = {
@@ -284,6 +379,8 @@ function getOrCreateUserGameProfile(uid: string) {
       bestWinStreak: 0,
       streakBonusDayKey: today,
       streakBonusEarnedToday: 0,
+      statsByGame: {},
+      fishingRecords: {},
     };
     store.gameProfiles[uid] = prof;
   }
@@ -297,7 +394,189 @@ function getOrCreateUserGameProfile(uid: string) {
     prof.streakBonusDayKey = today;
     prof.streakBonusEarnedToday = 0;
   }
+  if (!prof.statsByGame) prof.statsByGame = {};
+  if (!prof.fishingRecords) prof.fishingRecords = {};
   return prof;
+}
+
+function getOrInitPerGameStats(uid: string, gameId: string): UserPerGameStats {
+  const prof = getOrCreateUserGameProfile(uid);
+  if (!prof.statsByGame) prof.statsByGame = {};
+  if (!prof.statsByGame[gameId]) {
+    prof.statsByGame[gameId] = {
+      matchesPlayed: 0,
+      wins: 0,
+      losses: 0,
+      draws: 0,
+      elo: 1000,
+      bestScore: 0,
+      lastPlayedAt: null,
+    };
+  }
+  return prof.statsByGame[gameId];
+}
+
+function getUserEloForGame(uid: string, gameId: string): number {
+  return getOrInitPerGameStats(uid, gameId).elo;
+}
+
+function updateUserPerGameStatsForMatch(
+  room: GameRoomRecord,
+  winnerUidSet: Set<string>,
+  isDraw: boolean,
+  nowIso: string
+) {
+  const realPlayers = room.players.filter((p) => !p.isBot);
+  if (realPlayers.length === 0) return;
+  const avgElo =
+    realPlayers.reduce((sum, p) => sum + getUserEloForGame(p.uid, room.gameId), 0) /
+    realPlayers.length;
+
+  for (const p of realPlayers) {
+    const stat = getOrInitPerGameStats(p.uid, room.gameId);
+    const isWin = !isDraw && winnerUidSet.has(p.uid);
+    const isTiedWin = isDraw && winnerUidSet.has(p.uid);
+    stat.matchesPlayed += 1;
+    if (isTiedWin) stat.draws += 1;
+    else if (isWin) stat.wins += 1;
+    else stat.losses += 1;
+    stat.bestScore = Math.max(stat.bestScore, Math.max(0, Math.floor(p.score || 0)));
+    stat.lastPlayedAt = nowIso;
+
+    if (realPlayers.length >= 2) {
+      const expected = 1 / (1 + Math.pow(10, (avgElo - stat.elo) / 400));
+      const actual = isTiedWin ? 0.5 : isWin ? 1 : 0;
+      const delta = Math.round(28 * (actual - expected));
+      stat.elo = Math.max(100, Math.min(3000, stat.elo + delta));
+    }
+  }
+}
+
+export function getUserPerGameStatsSummary(uid: string) {
+  const prof = getOrCreateUserGameProfile(uid);
+  const statsByGame: Record<string, UserPerGameStats> = {};
+  for (const spec of PLAY_TOGETHER_GAMES) {
+    statsByGame[spec.id] = {
+      ...(prof.statsByGame?.[spec.id] || {
+        matchesPlayed: 0,
+        wins: 0,
+        losses: 0,
+        draws: 0,
+        elo: 1000,
+        bestScore: 0,
+        lastPlayedAt: null,
+      }),
+    };
+  }
+  return {
+    statsByGame,
+    fishingRecords: prof.fishingRecords || {},
+    playedToday: prof.playedToday,
+    wonToday: prof.wonToday,
+    currentWinStreak: prof.currentWinStreak,
+    bestWinStreak: prof.bestWinStreak,
+  };
+}
+
+export function arePlayersBlockedBetween(uidA: string, uidB: string): boolean {
+  if (!uidA || !uidB || uidA === uidB) return false;
+  const blocked = getStore().blockedUsers || {};
+  const listA = Array.isArray(blocked[uidA]) ? blocked[uidA] : [];
+  const listB = Array.isArray(blocked[uidB]) ? blocked[uidB] : [];
+  return listA.includes(uidB) || listB.includes(uidA);
+}
+
+export function recordGameSuspiciousActivity(params: {
+  uid: string;
+  username: string;
+  gameId: string;
+  roomId: string;
+  roomCode: string;
+  reason: string;
+  severity: 'LOW' | 'MEDIUM' | 'HIGH';
+  details: string;
+}): GameSuspiciousActivityRecord {
+  const store = getStore();
+  if (!Array.isArray(store.gameSuspiciousLogs)) store.gameSuspiciousLogs = [];
+  const entry: GameSuspiciousActivityRecord = {
+    id: `gsusp_${crypto.randomBytes(5).toString('hex')}`,
+    uid: params.uid,
+    username: params.username,
+    gameId: params.gameId,
+    roomId: params.roomId,
+    roomCode: params.roomCode,
+    reason: params.reason,
+    severity: params.severity,
+    details: params.details.slice(0, 400),
+    reviewed: false,
+    reviewedBy: null,
+    createdAt: new Date().toISOString(),
+  };
+  store.gameSuspiciousLogs.unshift(entry);
+  if (store.gameSuspiciousLogs.length > 250) {
+    store.gameSuspiciousLogs.length = 250;
+  }
+  persistStore();
+  return entry;
+}
+
+function sanitizeRoomSettings(
+  gameId: PlayTogetherGameId,
+  raw?: Partial<GameRoomSettings> | null
+): GameRoomSettings {
+  const assets = getStore().gameAssetConfig;
+  const disabledTracks = new Set(assets?.disabledKartTracks || []);
+  const disabledLocs = new Set(assets?.disabledFishingLocations || []);
+  const disabledThemes = new Set(assets?.disabledBoardThemes || []);
+  const out: GameRoomSettings = {};
+
+  if (gameId === 'kart_smash') {
+    const reqTrack = String(raw?.trackId || 'golden_circuit');
+    const trackValid =
+      KART_TRACK_CATALOG.some((t) => t.id === reqTrack) && !disabledTracks.has(reqTrack);
+    out.trackId = trackValid
+      ? reqTrack
+      : KART_TRACK_CATALOG.find((t) => !disabledTracks.has(t.id))?.id || 'golden_circuit';
+    out.enableItems = typeof raw?.enableItems === 'boolean' ? raw.enableItems : true;
+    out.totalLaps = Math.max(1, Math.min(5, Math.floor(Number(raw?.totalLaps) || KART_RACE_TOTAL_LAPS)));
+  } else if (gameId === 'chess_duel') {
+    const reqTc = String(raw?.timeControlId || 'BLITZ_5M');
+    out.timeControlId = CHESS_TIME_CONTROLS.some((t) => t.id === reqTc) ? reqTc : 'BLITZ_5M';
+    out.allowUndo = Boolean(raw?.allowUndo);
+    const reqTheme = String(raw?.boardTheme || 'classic_emerald');
+    const themeOk =
+      BOARD_THEME_CATALOG.some((t) => t.id === reqTheme) && !disabledThemes.has(reqTheme);
+    out.boardTheme = themeOk
+      ? reqTheme
+      : BOARD_THEME_CATALOG.find((t) => !disabledThemes.has(t.id))?.id || 'classic_emerald';
+  } else if (gameId === 'carrom_adda' || gameId === 'pool_8ball') {
+    const fallback = gameId === 'carrom_adda' ? 'rosewood_gold' : 'classic_emerald';
+    const reqTheme = String(raw?.boardTheme || fallback);
+    const themeOk =
+      BOARD_THEME_CATALOG.some((t) => t.id === reqTheme) && !disabledThemes.has(reqTheme);
+    out.boardTheme = themeOk
+      ? reqTheme
+      : BOARD_THEME_CATALOG.find((t) => !disabledThemes.has(t.id))?.id || fallback;
+  } else if (gameId === 'quiz_battle') {
+    out.quizCategory = raw?.quizCategory ? String(raw.quizCategory).trim().slice(0, 40) : 'ALL';
+    const diff = String(raw?.quizDifficulty || 'ALL').toUpperCase();
+    out.quizDifficulty = ['ALL', 'EASY', 'MEDIUM', 'HARD'].includes(diff) ? diff : 'ALL';
+    out.dailyChallenge = Boolean(raw?.dailyChallenge);
+  } else if (gameId === 'ludo_royale') {
+    out.ludoExitRule = raw?.ludoExitRule === 'ONE_OR_SIX' ? 'ONE_OR_SIX' : 'SIX_ONLY';
+    out.ludoFastCaptureBonus =
+      typeof raw?.ludoFastCaptureBonus === 'boolean' ? raw.ludoFastCaptureBonus : true;
+  } else if (gameId === 'lucky_fishing') {
+    const reqLoc = String(raw?.fishingLocationId || 'coral_lagoon');
+    const locOk =
+      FISHING_LOCATION_CATALOG.some((l) => l.id === reqLoc) && !disabledLocs.has(reqLoc);
+    out.fishingLocationId = locOk
+      ? reqLoc
+      : FISHING_LOCATION_CATALOG.find((l) => !disabledLocs.has(l.id))?.id || 'coral_lagoon';
+    const reqRod = String(raw?.fishingRodId || 'bamboo');
+    out.fishingRodId = FISHING_ROD_CATALOG.some((r) => r.id === reqRod) ? reqRod : 'bamboo';
+  }
+  return out;
 }
 
 export function getUserVoxelCharacter(uid: string, fallbackSlot = 0): VoxelCharacterConfig {
@@ -472,12 +751,13 @@ export function claimDailyGameMission(uid: string, missionId: string) {
 
 export function getLiveGameOnlineCounts(): Record<string, number> {
   const counts: Record<string, number> = {};
-  PLAY_TOGETHER_GAMES.forEach((g, idx) => {
-    counts[g.id] = 14 + ((idx * 9) % 23);
-  });
+  for (const g of PLAY_TOGETHER_GAMES) {
+    counts[g.id] = 0;
+  }
   for (const room of liveGameRooms.values()) {
     if (room.status === 'WAITING' || room.status === 'PLAYING') {
-      counts[room.gameId] = (counts[room.gameId] || 0) + room.players.length;
+      const realCount = room.players.filter((p) => !p.isBot && !p.isOffline).length;
+      counts[room.gameId] = (counts[room.gameId] || 0) + realCount;
     }
   }
   return counts;
@@ -607,7 +887,11 @@ function awardMatchXp(uid: string, deltaXp: number, nowIso: string): number {
   return 0;
 }
 
-function buildRankedPlayersForPayout(room: GameRoomRecord, winnerUid: string): GameRoomPlayer[] {
+function buildRankedPlayersForPayout(
+  room: GameRoomRecord,
+  winnerUid: string,
+  tiedWinnerUids?: string[]
+): GameRoomPlayer[] {
   if (room.gameId === 'kart_smash' && room.kartRace) {
     const kr = room.kartRace;
     const orderedUids: string[] = [];
@@ -633,10 +917,14 @@ function buildRankedPlayersForPayout(room: GameRoomRecord, winnerUid: string): G
     if (out.length > 0) return out;
   }
 
-  const winner = room.players.find((p) => p.uid === winnerUid) || room.players[0];
-  if (!winner) return [];
+  const tiedSet = new Set(tiedWinnerUids && tiedWinnerUids.length > 0 ? tiedWinnerUids : [winnerUid]);
+  const winners = room.players.filter((p) => tiedSet.has(p.uid));
+  if (winners.length === 0 && room.players[0]) {
+    winners.push(room.players[0]);
+    tiedSet.add(room.players[0].uid);
+  }
   const rest = room.players
-    .filter((p) => p.uid !== winner.uid)
+    .filter((p) => !tiedSet.has(p.uid))
     .sort((a, b) => {
       if (Boolean(a.forfeited) !== Boolean(b.forfeited)) {
         return a.forfeited ? 1 : -1;
@@ -653,24 +941,37 @@ function buildRankedPlayersForPayout(room: GameRoomRecord, winnerUid: string): G
       }
       return b.score - a.score;
     });
-  return [winner, ...rest];
+  return [...winners, ...rest];
 }
 
 function payoutWinner(
   room: GameRoomRecord,
   winnerUid: string,
-  options?: { singleWinnerOnly?: boolean }
+  options?: { singleWinnerOnly?: boolean; tiedWinnerUids?: string[] }
 ) {
-  const winner = room.players.find((p) => p.uid === winnerUid) || room.players[0];
+  if (room.status === 'FINISHED') return;
+  const tiedPlayers =
+    options?.tiedWinnerUids && options.tiedWinnerUids.length > 1
+      ? room.players.filter((p) => options.tiedWinnerUids!.includes(p.uid))
+      : [];
+  const isDraw = tiedPlayers.length > 1;
+  const winner = tiedPlayers[0] || room.players.find((p) => p.uid === winnerUid) || room.players[0];
   if (!winner) return;
+  const winnerUidSet = new Set(isDraw ? tiedPlayers.map((p) => p.uid) : [winner.uid]);
 
   recalculateEscrow(room);
   const now = new Date().toISOString();
   room.status = 'FINISHED';
+  room.isPaused = false;
+  room.pausedAtMs = null;
+  room.pausedByUid = null;
+  room.isDraw = isDraw;
+  room.tiedWinnerUids = isDraw ? tiedPlayers.map((p) => p.uid) : [winner.uid];
   room.winnerUid = winner.uid;
-  room.winnerName = winner.username;
+  room.winnerName = isDraw ? `Draw (${tiedPlayers.map((p) => p.username).join(' & ')})` : winner.username;
   room.finishedAt = now;
-  room.updatedAt = now;
+  bumpRoomSync(room, now);
+  clearBotTurnTimer(room.id);
 
   const store = getStore();
   const spec = PLAY_TOGETHER_GAME_MAP[room.gameId];
@@ -682,7 +983,7 @@ function payoutWinner(
 
   for (const p of room.players) {
     if (p.isBot) continue;
-    const isWin = p.uid === winner.uid;
+    const isWin = winnerUidSet.has(p.uid);
     const xpGain = isWin ? GAME_MODE_RULES.xpRewards.winnerXp : GAME_MODE_RULES.xpRewards.participantXp;
     const awarded = awardMatchXp(p.uid, xpGain, now);
     if (awarded > 0) {
@@ -697,7 +998,7 @@ function payoutWinner(
       prof.wonToday += 1;
       prof.currentWinStreak += 1;
       prof.bestWinStreak = Math.max(prof.bestWinStreak, prof.currentWinStreak);
-      winnerStreakCount = prof.currentWinStreak;
+      winnerStreakCount = Math.max(winnerStreakCount, prof.currentWinStreak);
     } else {
       prof.currentWinStreak = 0;
     }
@@ -706,6 +1007,7 @@ function payoutWinner(
   room.xpAwardedByUid = xpAwardedByUid;
   room.streakBonusCoins = 0;
   room.winnerStreakCount = winnerStreakCount;
+  updateUserPerGameStatsForMatch(room, winnerUidSet, isDraw, now);
 
   // FREE MODE IS PRACTICE ONLY: NO RIVO Coins given or taken, NO coin prizes, NO coin rewards
   if (room.mode !== 'PAID' || room.isPractice) {
@@ -713,13 +1015,43 @@ function payoutWinner(
     room.payouts = [];
     if (!room.isPractice) {
       recordWeeklyLeaderboardMatch(room, winner.uid, 0);
+      store.gameMatches.unshift({
+        id: `gm_${crypto.randomBytes(5).toString('hex')}`,
+        gameType: room.gameId,
+        roomCode: room.roomCode,
+        isPrivate: room.isPrivate,
+        visibility: room.isPrivate ? 'PRIVATE' : 'PUBLIC',
+        entryFeeCoins: 0,
+        winningPrizeCoins: 0,
+        collectedPotCoins: 0,
+        platformPoolContributionCoins: 0,
+        players: room.players
+          .filter((p) => !p.isBot)
+          .map((p) => ({
+            uid: p.uid,
+            rivoId: p.rivoId,
+            username: p.username,
+            avatarUrl: p.avatarUrl,
+            score: p.score,
+          })),
+        winnerUid: winner.uid,
+        winnerName: room.winnerName,
+        winnerUids: room.tiedWinnerUids,
+        payoutPerWinnerCoins: 0,
+        status: 'FINISHED',
+        createdAt: room.createdAt,
+        finishedAt: now,
+      });
+      if (store.gameMatches.length > 200) {
+        store.gameMatches.length = 200;
+      }
     }
     persistStore();
     return;
   }
 
-  // PAID MODE: real players only, prize pool = totalFees - 10%, split by finishing position
-  const rankedRealPlayers = buildRankedPlayersForPayout(room, winner.uid).filter((p) => !p.isBot);
+  // PAID MODE: real players only, prize pool = totalFees - 10%, split by finishing position (and split equally on exact tie)
+  const rankedRealPlayers = buildRankedPlayersForPayout(room, winner.uid, room.tiedWinnerUids).filter((p) => !p.isBot);
   const paidPlayersCount = room.players.filter((p) => !p.isBot && p.paidCoins > 0).length;
   const dist = calculatePaidPrizeDistribution({
     entryFeeCoins: room.entryFeeCoins,
@@ -728,10 +1060,32 @@ function payoutWinner(
     hasPositions,
   });
 
+  let plannedPayouts: PaidPrizePayoutEntry[] = dist.payouts;
+  const realTiedWinners = rankedRealPlayers.filter((p) => winnerUidSet.has(p.uid));
+  if (isDraw && realTiedWinners.length > 1 && dist.prizePool > 0) {
+    const tiedTierCount = Math.min(realTiedWinners.length, dist.payouts.length);
+    const combinedTopCoins =
+      tiedTierCount > 0
+        ? dist.payouts.slice(0, tiedTierCount).reduce((s, e) => s + e.coins, 0)
+        : dist.prizePool;
+    const baseEach = Math.floor(combinedTopCoins / realTiedWinners.length);
+    const rem = combinedTopCoins - baseEach * realTiedWinners.length;
+    const tiedSharePct = Math.round(((combinedTopCoins / dist.prizePool) * 100) / realTiedWinners.length);
+    const splitEntries: PaidPrizePayoutEntry[] = realTiedWinners.map((w, idx) => ({
+      uid: w.uid,
+      username: w.username,
+      position: 1,
+      sharePct: tiedSharePct,
+      coins: baseEach + (idx < rem ? 1 : 0),
+    }));
+    const lowerEntries = dist.payouts.slice(tiedTierCount);
+    plannedPayouts = [...splitEntries, ...lowerEntries];
+  }
+
   let totalDistributed = 0;
   const finalPayouts: PaidPrizePayoutEntry[] = [];
 
-  for (const entry of dist.payouts) {
+  for (const entry of plannedPayouts) {
     if (entry.coins <= 0) continue;
     const idempotencyKey = `game_room_prize_${room.id}_${entry.uid}_pos${entry.position}`;
     const alreadyCredited = store.walletTransactions.some(
@@ -748,8 +1102,13 @@ function payoutWinner(
     wallet.balance += entry.coins;
     wallet.updatedAt = now;
 
-    const placeLabel =
-      entry.position === 1 ? '1st place' : entry.position === 2 ? '2nd place' : `${entry.position}rd place`;
+    const placeLabel = isDraw && entry.position === 1
+      ? 'Tied 1st place'
+      : entry.position === 1
+        ? '1st place'
+        : entry.position === 2
+          ? '2nd place'
+          : `${entry.position}rd place`;
 
     store.walletTransactions.unshift({
       id: `wtx_${crypto.randomBytes(6).toString('hex')}`,
@@ -805,8 +1164,8 @@ function payoutWinner(
       score: p.score,
     })),
     winnerUid: winner.uid,
-    winnerName: winner.username,
-    winnerUids: finalPayouts.map((e) => e.uid),
+    winnerName: room.winnerName,
+    winnerUids: room.tiedWinnerUids,
     payoutPerWinnerCoins: firstPlaceCoins,
     status: 'FINISHED',
     createdAt: room.createdAt,
@@ -818,12 +1177,16 @@ function payoutWinner(
   persistStore();
 }
 
-function getLudoMovableTokens(tokens: [number, number, number, number], roll: number): number[] {
+function getLudoMovableTokens(
+  tokens: [number, number, number, number],
+  roll: number,
+  exitRule: 'SIX_ONLY' | 'ONE_OR_SIX' = 'SIX_ONLY'
+): number[] {
   const movable: number[] = [];
   for (let i = 0; i < 4; i++) {
     const pos = tokens[i];
     if (pos === -1) {
-      if (roll === 6) movable.push(i);
+      if (roll === 6 || (exitRule === 'ONE_OR_SIX' && roll === 1)) movable.push(i);
     } else if (pos < 57 && pos + roll <= 57) {
       movable.push(i);
     }
@@ -843,7 +1206,7 @@ function getNextActiveLudoTurnIndex(room: GameRoomRecord, currentIndex: number):
   return (currentIndex + 1) % count;
 }
 
-function createLudoState(players: GameRoomPlayer[]): LudoGameState {
+function createLudoState(players: GameRoomPlayer[], turnTimeoutSec: number = LUDO_RULES_CONFIG.turnTimeoutSec): LudoGameState {
   const tokensByUid: Record<string, [number, number, number, number]> = {};
   const colorsByUid: Record<string, LudoColor> = {};
   players.forEach((p, idx) => {
@@ -865,18 +1228,81 @@ function createLudoState(players: GameRoomPlayer[]): LudoGameState {
     rollCount: 0,
     winnerUid: null,
     turnStartedAtMs: Date.now(),
-    turnDurationMs: LUDO_RULES_CONFIG.turnTimeoutSec * 1000,
+    turnDurationMs: Math.max(10, Math.min(120, Math.floor(turnTimeoutSec || LUDO_RULES_CONFIG.turnTimeoutSec))) * 1000,
     lastMove: null,
   };
 }
 
-function createQuizState(timeLimitSec = 15): QuizBattleState {
-  const pool = [...QUIZ_BATTLE_QUESTIONS];
-  for (let i = pool.length - 1; i > 0; i--) {
-    const j = crypto.randomInt(0, i + 1);
-    [pool[i], pool[j]] = [pool[j], pool[i]];
+function createQuizState(
+  timeLimitSec = 15,
+  settings?: GameRoomSettings
+): QuizBattleState {
+  const adminQuestions = Array.isArray(getStore().quizQuestions)
+    ? getStore().quizQuestions!.filter((q) => q.approved !== false)
+    : [];
+  const sourcePool: QuizBattleQuestion[] =
+    adminQuestions.length > 0
+      ? adminQuestions.map((q) => ({
+          id: q.id,
+          category: q.category,
+          difficulty: q.difficulty,
+          prompt: q.prompt,
+          options: [q.options[0], q.options[1], q.options[2], q.options[3]] as [string, string, string, string],
+          correctIndex: q.correctIndex,
+        }))
+      : [...QUIZ_BATTLE_QUESTIONS];
+
+  const reqCategory = settings?.quizCategory && settings.quizCategory !== 'ALL' ? settings.quizCategory : null;
+  const reqDifficulty =
+    settings?.quizDifficulty && settings.quizDifficulty !== 'ALL' ? settings.quizDifficulty : null;
+
+  let filtered = sourcePool.filter((q) => {
+    if (reqCategory && q.category !== reqCategory) return false;
+    if (reqDifficulty && (q.difficulty || 'MEDIUM') !== reqDifficulty) return false;
+    return true;
+  });
+  if (filtered.length < 6) {
+    const rest = sourcePool.filter((q) => !filtered.some((f) => f.id === q.id));
+    filtered = [...filtered, ...rest];
   }
-  const selected = pool.slice(0, 6);
+
+  const dailyChallenge = Boolean(settings?.dailyChallenge);
+  const pool = [...filtered];
+  if (dailyChallenge) {
+    const seedStr = getUtcDayKey();
+    let seed = 0;
+    for (let i = 0; i < seedStr.length; i++) seed = (seed * 31 + seedStr.charCodeAt(i)) >>> 0;
+    const nextRand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 0x100000000;
+    };
+    for (let i = pool.length - 1; i > 0; i--) {
+      const j = Math.floor(nextRand() * (i + 1));
+      [pool[i], pool[j]] = [pool[j], pool[i]];
+    }
+  } else {
+    for (let i = pool.length - 1; i > 0; i--) {
+      const j = crypto.randomInt(0, i + 1);
+      [pool[i], pool[j]] = [pool[j], pool[i]];
+    }
+  }
+
+  // Shuffle option order per question so memorizing A/B/C/D never works
+  const selected = pool.slice(0, 6).map((q) => {
+    const indices = [0, 1, 2, 3];
+    for (let i = 3; i > 0; i--) {
+      const j = crypto.randomInt(0, i + 1);
+      [indices[i], indices[j]] = [indices[j], indices[i]];
+    }
+    const shuffledOptions = indices.map((idx) => q.options[idx]) as [string, string, string, string];
+    const newCorrect = indices.indexOf(q.correctIndex) as 0 | 1 | 2 | 3;
+    return {
+      ...q,
+      options: shuffledOptions,
+      correctIndex: newCorrect >= 0 ? newCorrect : 0,
+    };
+  });
+
   const safeDurationMs = Math.max(10, Math.min(60, Math.floor(timeLimitSec || 15))) * 1000;
   return {
     totalRounds: selected.length,
@@ -886,92 +1312,353 @@ function createQuizState(timeLimitSec = 15): QuizBattleState {
     roundDurationMs: safeDurationMs,
     questions: selected,
     answersByRound: {},
-    lastSummary: 'Round 1 live! Answer quickly for up to +50 speed bonus.',
+    streakByUid: {},
+    category: reqCategory || 'ALL',
+    difficulty: reqDifficulty || 'ALL',
+    dailyChallenge,
+    lastSummary: dailyChallenge
+      ? `Daily Quiz Challenge live! ${selected.length} curated questions.`
+      : 'Round 1 live! Answer quickly for speed & streak bonuses.',
     winnerUid: null,
   };
 }
 
-function createArcadeState(gameId: PlayTogetherGameId, players: GameRoomPlayer[]): ArcadeGameState {
+export interface PoolBallState {
+  num: number; // 0 = cue ball, 1..7 = solids, 8 = eight ball, 9..15 = stripes
+  x: number;
+  y: number;
+  pocketed: boolean;
+}
+
+const POOL_TABLE_W = 360;
+const POOL_TABLE_H = 540;
+const POOL_RAIL = 28;
+const POOL_FELT_X = POOL_RAIL;
+const POOL_FELT_Y = POOL_RAIL;
+const POOL_FELT_W = POOL_TABLE_W - POOL_RAIL * 2;
+const POOL_FELT_H = POOL_TABLE_H - POOL_RAIL * 2;
+const POOL_BALL_R = 11.2;
+const POOL_POCKET_R = 17.5;
+const POOL_POCKETS: [number, number][] = [
+  [POOL_FELT_X + 4, POOL_FELT_Y + 4],
+  [POOL_FELT_X + POOL_FELT_W - 4, POOL_FELT_Y + 4],
+  [POOL_FELT_X - 2, POOL_TABLE_H / 2],
+  [POOL_FELT_X + POOL_FELT_W + 2, POOL_TABLE_H / 2],
+  [POOL_FELT_X + 4, POOL_FELT_Y + POOL_FELT_H - 4],
+  [POOL_FELT_X + POOL_FELT_W - 4, POOL_FELT_Y + POOL_FELT_H - 4],
+];
+
+export function createStandard16PoolBalls(): PoolBallState[] {
+  const cx = POOL_TABLE_W / 2;
+  const rackApexY = POOL_FELT_Y + POOL_FELT_H * 0.3;
+  const cueY = POOL_FELT_Y + POOL_FELT_H * 0.76;
+  const spacing = POOL_BALL_R * 2.08;
+
+  const balls: PoolBallState[] = [
+    { num: 0, x: Math.round(cx * 100) / 100, y: Math.round(cueY * 100) / 100, pocketed: false },
+  ];
+  // Classic 15-ball triangle: 8-ball at center, opposite solid (7) and stripe (13) at back corners
+  const order = [1, 9, 2, 10, 8, 3, 11, 4, 12, 5, 13, 6, 14, 15, 7];
+  let idx = 0;
+  for (let row = 0; row < 5; row++) {
+    for (let col = 0; col <= row; col++) {
+      const num = order[idx++];
+      const bx = cx + (col - row / 2) * spacing;
+      const by = rackApexY - row * (spacing * 0.87);
+      balls.push({
+        num,
+        x: Math.round(bx * 100) / 100,
+        y: Math.round(by * 100) / 100,
+        pocketed: false,
+      });
+    }
+  }
+  return balls;
+}
+
+export function findSafePoolCueSpot(
+  balls: PoolBallState[],
+  desiredX = POOL_TABLE_W / 2,
+  desiredY = POOL_FELT_Y + POOL_FELT_H * 0.76
+): { x: number; y: number } {
+  const minX = POOL_FELT_X + POOL_BALL_R + 2;
+  const maxX = POOL_FELT_X + POOL_FELT_W - POOL_BALL_R - 2;
+  const minY = POOL_FELT_Y + POOL_BALL_R + 2;
+  const maxY = POOL_FELT_Y + POOL_FELT_H - POOL_BALL_R - 2;
+  const clamp = (x: number, y: number) => ({
+    x: Math.max(minX, Math.min(maxX, x)),
+    y: Math.max(minY, Math.min(maxY, y)),
+  });
+  const isClear = (cx: number, cy: number) => {
+    for (const b of balls) {
+      if (b.num === 0 || b.pocketed) continue;
+      if (Math.hypot(b.x - cx, b.y - cy) < POOL_BALL_R * 2.12) return false;
+    }
+    return true;
+  };
+  const base = clamp(desiredX, desiredY);
+  if (isClear(base.x, base.y)) {
+    return { x: Math.round(base.x * 100) / 100, y: Math.round(base.y * 100) / 100 };
+  }
+  for (let ring = 1; ring <= 8; ring++) {
+    const r = ring * POOL_BALL_R * 1.4;
+    for (let step = 0; step < 12; step++) {
+      const ang = (step / 12) * Math.PI * 2;
+      const cand = clamp(base.x + Math.cos(ang) * r, base.y + Math.sin(ang) * r);
+      if (isClear(cand.x, cand.y)) {
+        return { x: Math.round(cand.x * 100) / 100, y: Math.round(cand.y * 100) / 100 };
+      }
+    }
+  }
+  return { x: Math.round(base.x * 100) / 100, y: Math.round(base.y * 100) / 100 };
+}
+
+function simulatePoolPhysicsShot(
+  inputBalls: PoolBallState[],
+  angleDeg: number,
+  power: number,
+  spinX: number,
+  spinY: number
+): {
+  balls: PoolBallState[];
+  pocketedNums: number[];
+  scratched: boolean;
+  firstHitNum: number | null;
+  cushionsHitCount: number;
+} {
+  const sim = inputBalls.map((b) => ({
+    num: b.num,
+    x: b.x,
+    y: b.y,
+    vx: 0,
+    vy: 0,
+    pocketed: Boolean(b.pocketed),
+  }));
+
+  const cue = sim.find((b) => b.num === 0);
+  if (cue) {
+    if (cue.pocketed) {
+      const safe = findSafePoolCueSpot(inputBalls);
+      cue.x = safe.x;
+      cue.y = safe.y;
+      cue.pocketed = false;
+    }
+    const angleRad = ((angleDeg - 90) * Math.PI) / 180;
+    const speed = 7 + (power / 100) * 16;
+    const curvedAngle = angleRad + spinX * 0.065;
+    cue.vx = Math.cos(curvedAngle) * speed;
+    cue.vy = Math.sin(curvedAngle) * speed;
+  }
+
+  const pocketedNums: number[] = [];
+  let scratched = false;
+  let firstHitNum: number | null = null;
+  let cushionsHitCount = 0;
+  let spinAppliedOnContact = false;
+
+  for (let frame = 0; frame < 155; frame++) {
+    const active = sim.filter((b) => !b.pocketed);
+    let maxV = 0;
+
+    for (const b of active) {
+      b.x += b.vx;
+      b.y += b.vy;
+      b.vx *= 0.978;
+      b.vy *= 0.978;
+      if (Math.abs(b.vx) < 0.06) b.vx = 0;
+      if (Math.abs(b.vy) < 0.06) b.vy = 0;
+
+      if (b.x - POOL_BALL_R < POOL_FELT_X) {
+        b.x = POOL_FELT_X + POOL_BALL_R;
+        b.vx = Math.abs(b.vx) * 0.85;
+        if (b.num === 0 && spinX !== 0) b.vy += spinX * 1.4;
+        cushionsHitCount += 1;
+      } else if (b.x + POOL_BALL_R > POOL_FELT_X + POOL_FELT_W) {
+        b.x = POOL_FELT_X + POOL_FELT_W - POOL_BALL_R;
+        b.vx = -Math.abs(b.vx) * 0.85;
+        if (b.num === 0 && spinX !== 0) b.vy -= spinX * 1.4;
+        cushionsHitCount += 1;
+      }
+      if (b.y - POOL_BALL_R < POOL_FELT_Y) {
+        b.y = POOL_FELT_Y + POOL_BALL_R;
+        b.vy = Math.abs(b.vy) * 0.85;
+        if (b.num === 0 && spinX !== 0) b.vx += spinX * 1.4;
+        cushionsHitCount += 1;
+      } else if (b.y + POOL_BALL_R > POOL_FELT_Y + POOL_FELT_H) {
+        b.y = POOL_FELT_Y + POOL_FELT_H - POOL_BALL_R;
+        b.vy = -Math.abs(b.vy) * 0.85;
+        if (b.num === 0 && spinX !== 0) b.vx -= spinX * 1.4;
+        cushionsHitCount += 1;
+      }
+
+      for (const [px, py] of POOL_POCKETS) {
+        if (Math.hypot(b.x - px, b.y - py) < POOL_POCKET_R - 2) {
+          b.pocketed = true;
+          b.vx = 0;
+          b.vy = 0;
+          if (b.num === 0) {
+            scratched = true;
+          } else {
+            pocketedNums.push(b.num);
+          }
+          break;
+        }
+      }
+      maxV = Math.max(maxV, Math.hypot(b.vx, b.vy));
+    }
+
+    const colliders = sim.filter((b) => !b.pocketed);
+    for (let i = 0; i < colliders.length; i++) {
+      for (let j = i + 1; j < colliders.length; j++) {
+        const a = colliders[i];
+        const b = colliders[j];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const d = Math.hypot(dx, dy);
+        const minD = POOL_BALL_R * 2;
+        if (d > 0 && d < minD) {
+          if (firstHitNum === null) {
+            if (a.num === 0 && b.num !== 0) firstHitNum = b.num;
+            else if (b.num === 0 && a.num !== 0) firstHitNum = a.num;
+          }
+          const nx = dx / d;
+          const ny = dy / d;
+          const ov = (minD - d) / 2;
+          a.x -= nx * ov;
+          a.y -= ny * ov;
+          b.x += nx * ov;
+          b.y += ny * ov;
+          const rel = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny;
+          if (rel > 0) {
+            const imp = rel * 0.94;
+            a.vx -= imp * nx;
+            a.vy -= imp * ny;
+            b.vx += imp * nx;
+            b.vy += imp * ny;
+            // Apply follow/draw spinY on first cue-ball contact
+            if (!spinAppliedOnContact && (a.num === 0 || b.num === 0) && Math.abs(spinY) > 0.05) {
+              spinAppliedOnContact = true;
+              const cueBody = a.num === 0 ? a : b;
+              const dir = a.num === 0 ? 1 : -1;
+              cueBody.vx += nx * dir * spinY * imp * 0.28;
+              cueBody.vy += ny * dir * spinY * imp * 0.28;
+            }
+          }
+        }
+      }
+    }
+
+    if (maxV < 0.16) break;
+  }
+
+  const finalBalls: PoolBallState[] = sim.map((b) => ({
+    num: b.num,
+    x: Math.round(b.x * 100) / 100,
+    y: Math.round(b.y * 100) / 100,
+    pocketed: b.pocketed,
+  }));
+  const finalCue = finalBalls.find((b) => b.num === 0);
+  if (finalCue && finalCue.pocketed) {
+    const safe = findSafePoolCueSpot(finalBalls);
+    finalCue.x = safe.x;
+    finalCue.y = safe.y;
+    finalCue.pocketed = false;
+  }
+
+  return { balls: finalBalls, pocketedNums, scratched, firstHitNum, cushionsHitCount };
+}
+
+function computeBotPoolShot(
+  balls: PoolBallState[],
+  botGroup: 'SOLIDS' | 'STRIPES' | null
+): { angle: number; power: number; shotType: 'CLEAN' | 'BANK' } {
+  const cue = balls.find((b) => b.num === 0);
+  if (!cue) return { angle: 0, power: 78, shotType: 'CLEAN' };
+  const groupCandidates = balls.filter((b) => {
+    if (b.pocketed || b.num === 0) return false;
+    if (botGroup === 'SOLIDS') return b.num >= 1 && b.num <= 7;
+    if (botGroup === 'STRIPES') return b.num >= 9 && b.num <= 15;
+    return b.num !== 8;
+  });
+  const target =
+    groupCandidates[0] ||
+    balls.find((b) => !b.pocketed && b.num === 8) ||
+    balls.find((b) => !b.pocketed && b.num !== 0);
+  if (!target) return { angle: 0, power: 72, shotType: 'CLEAN' };
+  const rad = Math.atan2(target.y - cue.y, target.x - cue.x);
+  const angleDeg = Math.round((((rad * 180) / Math.PI + 90) + (Math.random() - 0.5) * 4) * 10) / 10;
+  return {
+    angle: angleDeg,
+    power: 72 + crypto.randomInt(0, 18),
+    shotType: Math.random() < 0.25 ? 'BANK' : 'CLEAN',
+  };
+}
+
+function createArcadeState(
+  gameId: PlayTogetherGameId,
+  players: GameRoomPlayer[],
+  settings?: GameRoomSettings
+): ArcadeGameState {
   const first = players[0]?.username || 'Player 1';
-  if (gameId === 'space_traitor') {
-    const traitorIdx = players.length > 1 ? crypto.randomInt(0, players.length) : 0;
-    const roleByUid: Record<string, 'CREW' | 'TRAITOR'> = {};
-    players.forEach((p, i) => {
-      roleByUid[p.uid] = i === traitorIdx && players.length > 1 ? 'TRAITOR' : 'CREW';
-    });
-    return {
-      kind: 'space_traitor',
-      round: 1,
-      maxRounds: 6,
-      turnIndex: 0,
-      phase: 'ACTIVE',
-      lastAction: `Starship systems online! ${first} is up first — repair systems or scan suspects.`,
-      winnerUid: null,
-      data: {
-        roleByUid,
-        shipIntegrity: 100,
-        tasksCompleted: 0,
-        tasksGoal: 6,
-      },
-    };
-  }
-  if (gameId === 'carrom_adda') {
-    return {
-      kind: 'carrom_adda',
-      round: 1,
-      maxRounds: 6,
-      turnIndex: 0,
-      phase: 'ACTIVE',
-      lastAction: `Carrom board dusted & ready! ${first}, line up your striker.`,
-      winnerUid: null,
-      data: { coinsLeft: 9, queenPocketed: false },
-    };
-  }
   if (gameId === 'pool_8ball') {
+    const initialBalls = createStandard16PoolBalls();
+    const groupsByUid: Record<string, 'SOLIDS' | 'STRIPES' | null> = {};
+    for (const p of players) {
+      groupsByUid[p.uid] = null;
+    }
     return {
       kind: 'pool_8ball',
       round: 1,
       maxRounds: 6,
       turnIndex: 0,
       phase: 'ACTIVE',
-      lastAction: `Rack broken! ${first}, aim your cue for the first pocket.`,
+      lastAction: `16-ball rack set! ${first}, aim your cue to break.`,
       winnerUid: null,
-      data: { ballsLeft: 7, eightBallUnlocked: false },
-    };
-  }
-  if (gameId === 'chess_duel') {
-    return {
-      kind: 'chess_duel',
-      round: 1,
-      maxRounds: 6,
-      turnIndex: 0,
-      phase: 'ACTIVE',
-      lastAction: `Clocks started! ${first} opens with White pieces.`,
-      winnerUid: null,
-      data: { movesCount: 0 },
+      data: {
+        balls: initialBalls,
+        ballsLeft: 15,
+        solidsLeft: 7,
+        stripesLeft: 7,
+        groupsByUid,
+        ballInHandUid: null,
+        foulReason: null,
+        eightBallUnlocked: false,
+        shotsTaken: 0,
+        boardTheme: settings?.boardTheme || 'classic_emerald',
+        turnStartedAtMs: Date.now(),
+      },
     };
   }
   if (gameId === 'lucky_fishing') {
+    const locId = settings?.fishingLocationId || 'coral_lagoon';
+    const rodId = settings?.fishingRodId || 'bamboo';
+    const locSpec = FISHING_LOCATION_CATALOG.find((l) => l.id === locId) || FISHING_LOCATION_CATALOG[0];
     return {
       kind: 'lucky_fishing',
       round: 1,
       maxRounds: 5,
       turnIndex: 0,
       phase: 'ACTIVE',
-      lastAction: `Lantern pier is glowing! ${first}, cast your line into the reef.`,
+      lastAction: `${locSpec.name} is calm & shimmering! ${first}, cast your line.`,
       winnerUid: null,
-      data: { lastCatch: 'Waiting for first cast...' },
+      data: {
+        lastCatch: 'Waiting for first cast...',
+        locationId: locId,
+        rodId,
+        catchesLog: [],
+        turnStartedAtMs: Date.now(),
+      },
     };
   }
   return {
-    kind: 'kart_smash',
+    kind: gameId,
     round: 1,
-    maxRounds: 3,
+    maxRounds: 6,
     turnIndex: 0,
     phase: 'ACTIVE',
-    lastAction: `Golden Hour Circuit grid is set!`,
+    lastAction: `${first} goes first!`,
     winnerUid: null,
-    data: { lap: 1 },
+    data: {},
   };
 }
 
@@ -988,14 +1675,17 @@ function sortKartLiveOrder(kr: KartRaceRoomState): string[] {
   return racers.map((r) => r.uid);
 }
 
-function createKartRaceState(players: GameRoomPlayer[]): KartRaceRoomState {
+function createKartRaceState(
+  players: GameRoomPlayer[],
+  settings?: GameRoomSettings
+): KartRaceRoomState {
   const nowMs = Date.now();
   const countdownEndsAtMs = nowMs + 3400;
   const racers: Record<string, KartRaceRacerState> = {};
 
   players.forEach((p, idx) => {
     const selection = getRaceCarSelectionForUser(p.uid, {
-      isBot: Boolean(p.isBot),
+      isBot: false,
       slotIndex: idx,
     });
     p.selectedCar = selection;
@@ -1003,7 +1693,7 @@ function createKartRaceState(players: GameRoomPlayer[]): KartRaceRoomState {
     racers[p.uid] = {
       uid: p.uid,
       username: p.username,
-      isBot: Boolean(p.isBot),
+      isBot: false,
       carId: selection.carId,
       paintId: selection.paintId,
       slotIndex: idx,
@@ -1014,6 +1704,11 @@ function createKartRaceState(players: GameRoomPlayer[]): KartRaceRoomState {
       steer: 0,
       drifting: false,
       nitroActive: false,
+      heldItem: null,
+      turboUntilMs: 0,
+      shieldUntilMs: 0,
+      slowedUntilMs: 0,
+      itemsUsed: 0,
       lap: 1,
       nextCheckpoint: 1,
       passedCheckpointsOnLap: 0,
@@ -1022,23 +1717,35 @@ function createKartRaceState(players: GameRoomPlayer[]): KartRaceRoomState {
       finishedAtMs: null,
       finishRank: null,
       lastUpdateMs: nowMs,
-      botLaneBias: ((idx % 3) - 1) * 2.2,
-      botPaceMul: 0.84 + (idx % 3) * 0.055,
     };
   });
 
-  const state: KartRaceRoomState = {
+  const enableItems = settings?.enableItems !== false;
+  const itemBoxes: KartItemBoxState[] = enableItems
+    ? KART_ITEM_BOX_SPOTS.map((spot) => ({
+        id: spot.id,
+        x: spot.x,
+        z: spot.z,
+        yaw: spot.yaw,
+        active: true,
+        respawnAtMs: 0,
+      }))
+    : [];
+
+  return {
     phase: 'COUNTDOWN',
-    totalLaps: KART_RACE_TOTAL_LAPS,
+    trackId: settings?.trackId || 'golden_circuit',
+    totalLaps: Math.max(1, Math.min(5, Math.floor(Number(settings?.totalLaps) || KART_RACE_TOTAL_LAPS))),
     countdownEndsAtMs,
     raceStartedAtMs: countdownEndsAtMs,
     firstFinishAtMs: null,
     finishGraceMs: 12000,
     racers,
+    itemBoxes,
+    lastItemEvent: null,
     finishOrder: [],
     liveOrder: players.map((p) => p.uid),
   };
-  return state;
 }
 
 export function serializeGameRoomForUser(room: GameRoomRecord, viewerUid?: string) {
@@ -1056,6 +1763,10 @@ export function serializeGameRoomForUser(room: GameRoomRecord, viewerUid?: strin
       roundDurationMs: room.quiz.roundDurationMs,
       lastSummary: room.quiz.lastSummary,
       winnerUid: room.quiz.winnerUid,
+      streakByUid: room.quiz.streakByUid || {},
+      category: room.quiz.category || 'ALL',
+      difficulty: room.quiz.difficulty || 'ALL',
+      dailyChallenge: Boolean(room.quiz.dailyChallenge),
       answeredUids: Object.keys(roundAnswers),
       myAnswer: viewerUid ? roundAnswers[viewerUid] || null : null,
       roundAnswers: room.quiz.phase === 'REVEAL' || room.quiz.phase === 'FINISHED' ? roundAnswers : undefined,
@@ -1063,12 +1774,37 @@ export function serializeGameRoomForUser(room: GameRoomRecord, viewerUid?: strin
         ? {
             id: currentQ.id,
             category: currentQ.category,
+            difficulty: currentQ.difficulty || 'MEDIUM',
             prompt: currentQ.prompt,
             options: currentQ.options,
             correctIndex: showCorrect ? currentQ.correctIndex : null,
           }
         : null,
     };
+  }
+
+  let safeChess: Record<string, unknown> | null = null;
+  if (room.chess) {
+    const { undoStack: _omitUndo, ...restChess } = room.chess;
+    safeChess = {
+      ...restChess,
+      clocksMs: getLiveChessRemainingClocks(room.chess, Date.now()),
+    };
+  }
+
+  // Space Traitor dead-player chat isolation: hide dead players' lobby messages from living players mid-match
+  let visibleMessages = room.lobbyMessages.slice(-25);
+  if (
+    room.gameId === 'space_traitor' &&
+    room.status === 'PLAYING' &&
+    room.spaceTraitor &&
+    viewerUid
+  ) {
+    const st = room.spaceTraitor;
+    const viewerAlive = Boolean(st.players[viewerUid]?.alive);
+    if (viewerAlive) {
+      visibleMessages = visibleMessages.filter((m) => st.players[m.uid]?.alive !== false);
+    }
   }
 
   return {
@@ -1085,18 +1821,26 @@ export function serializeGameRoomForUser(room: GameRoomRecord, viewerUid?: strin
     minPlayers: room.minPlayers,
     maxPlayers: room.maxPlayers,
     timeLimitSec: room.timeLimitSec,
-    isPractice: room.isPractice,
+    isPractice: false,
     isPrivate: room.isPrivate,
+    isLocked: Boolean(room.isLocked),
+    voiceEnabled: room.voiceEnabled !== false,
     hasPassword: room.hasPassword,
+    settings: room.settings || {},
     hostUid: room.hostUid,
     status: room.status,
-    players: room.players,
+    players: room.players.map((p) => ({
+      ...p,
+      elo: getUserEloForGame(p.uid, room.gameId),
+    })),
     invitedUids: room.invitedUids,
-    lobbyMessages: room.lobbyMessages.slice(-25),
+    lobbyMessages: visibleMessages,
     lobbyEmotes: room.lobbyEmotes.slice(-10),
     ludo: room.ludo,
     quiz: safeQuiz,
     arcade: room.arcade,
+    chess: safeChess,
+    carrom: room.carrom,
     kartRace: room.kartRace,
     spaceTraitor:
       room.spaceTraitor && viewerUid
@@ -1104,6 +1848,11 @@ export function serializeGameRoomForUser(room: GameRoomRecord, viewerUid?: strin
         : null,
     winnerUid: room.winnerUid,
     winnerName: room.winnerName,
+    isDraw: Boolean(room.isDraw),
+    tiedWinnerUids: room.tiedWinnerUids || [],
+    isPaused: Boolean(room.isPaused),
+    pausedAtMs: room.pausedAtMs ?? null,
+    pausedByUid: room.pausedByUid ?? null,
     payoutCoins: room.payoutCoins,
     payouts: room.payouts || [],
     streakBonusCoins: room.streakBonusCoins,
@@ -1111,11 +1860,46 @@ export function serializeGameRoomForUser(room: GameRoomRecord, viewerUid?: strin
     xpAwardedByUid: room.xpAwardedByUid || {},
     weeklyTop3: getWeeklyGameLeaderboard(room.gameId, 3),
     cancelReason: room.cancelReason,
+    syncSeq: room.syncSeq || 1,
     createdAt: room.createdAt,
     startedAt: room.startedAt,
     finishedAt: room.finishedAt,
     updatedAt: room.updatedAt,
   };
+}
+
+export function listAllGameRoomsForAdmin() {
+  const out = Array.from(liveGameRooms.values()).map((room) => ({
+    id: room.id,
+    roomCode: room.roomCode,
+    title: room.title,
+    gameId: room.gameId,
+    mode: room.mode,
+    status: room.status,
+    isPaused: Boolean(room.isPaused),
+    isPractice: Boolean(room.isPractice),
+    isPrivate: Boolean(room.isPrivate),
+    entryFeeCoins: room.entryFeeCoins,
+    prizePoolCoins: room.prizePoolCoins,
+    totalEscrowCoins: room.totalEscrowCoins,
+    minPlayers: room.minPlayers,
+    maxPlayers: room.maxPlayers,
+    playerCount: room.players.length,
+    hostUid: room.hostUid,
+    winnerName: room.winnerName,
+    players: room.players.map((p) => ({
+      uid: p.uid,
+      username: p.username,
+      isHost: p.isHost,
+      isBot: Boolean(p.isBot),
+      paidCoins: p.paidCoins,
+      score: p.score,
+    })),
+    createdAt: room.createdAt,
+    updatedAt: room.updatedAt,
+  }));
+  out.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+  return out;
 }
 
 export function listGameRooms(viewerUid?: string, gameId?: string) {
@@ -1154,6 +1938,8 @@ export function createUserGameRoom(params: {
   timeLimitSec?: number;
   password?: string | null;
   title?: string | null;
+  voiceEnabled?: boolean;
+  settings?: Partial<GameRoomSettings> | null;
   host: {
     uid: string;
     rivoId: string;
@@ -1168,37 +1954,46 @@ export function createUserGameRoom(params: {
   if (!spec) {
     throw new Error('Unknown game selected.');
   }
-  const isPractice = Boolean(params.isPractice);
-  if (isPractice && params.mode === 'PAID') {
-    throw new Error('Paid mode only allows real players — bots and Practice mode are disabled.');
+  const centralRule = getResolvedGameRule(params.gameId, getStore().gameConfig);
+  if (!centralRule.enabled) {
+    throw new Error(`${spec.name} is temporarily disabled by admin.`);
   }
-  const mode: GameRoomMode = isPractice ? 'FREE' : params.mode === 'PAID' ? 'PAID' : 'FREE';
+  if (params.isPractice) {
+    throw new Error('Bots and AI opponents are disabled. Play with real RIVO users.');
+  }
+  const allowedModes = Array.isArray(centralRule.allowedModes) ? centralRule.allowedModes : ['FREE', 'PAID'];
+  const mode: GameRoomMode = params.mode === 'PAID' ? 'PAID' : 'FREE';
+  if (!allowedModes.includes(mode)) {
+    throw new Error(`${mode} mode is currently disabled for ${spec.name} by admin.`);
+  }
   const entryFeeCoins =
-    !isPractice && mode === 'PAID'
+    mode === 'PAID'
       ? Math.max(10, Math.min(50_000, Math.floor(Number(params.entryFeeCoins) || 50)))
       : 0;
-  const effectiveMinPlayers = Math.max(2, spec.minPlayers);
-  const maxPlayers = isPractice
-    ? effectiveMinPlayers
-    : Math.max(
-        effectiveMinPlayers,
-        Math.min(spec.maxPlayers, Math.floor(Number(params.maxPlayers) || spec.maxPlayers))
-      );
-  const timeLimitSec = Math.max(
-    15,
-    Math.min(60, Math.floor(Number(params.timeLimitSec) || spec.defaultTimeLimitSec || 30))
+  const effectiveMinPlayers = Math.max(2, centralRule.minPlayers);
+  const maxPlayers = Math.max(
+    effectiveMinPlayers,
+    Math.min(centralRule.maxPlayers, Math.floor(Number(params.maxPlayers) || centralRule.maxPlayers))
   );
-  const rawPassword = isPractice ? '' : String(params.password || '').trim();
+  const timeLimitSec = Math.max(
+    10,
+    Math.min(120, Math.floor(Number(params.timeLimitSec) || centralRule.turnTimeoutSec || spec.defaultTimeLimitSec || 30))
+  );
+  const rawPassword = String(params.password || '').trim();
   const hasPassword = rawPassword.length > 0;
+  const wantPrivate = Boolean(params.isPrivate || hasPassword);
+  const isPrivate = wantPrivate
+    ? centralRule.allowPrivate !== false
+    : centralRule.allowPublic === false;
+  const voiceEnabled =
+    centralRule.voiceEnabled !== false && (typeof params.voiceEnabled === 'boolean' ? params.voiceEnabled : true);
+  const settings = sanitizeRoomSettings(spec.id, params.settings);
   const now = new Date().toISOString();
   const roomId = `groom_${crypto.randomBytes(6).toString('hex')}`;
   const room: GameRoomRecord = {
     id: roomId,
     roomCode: generateRoomCode(),
-    title: String(
-      params.title ||
-        (isPractice ? `Practice · ${spec.name}` : `${params.host.username}'s ${spec.name}`)
-    )
+    title: String(params.title || `${params.host.username}'s ${spec.name}`)
       .trim()
       .slice(0, 60),
     gameId: spec.id,
@@ -1211,19 +2006,25 @@ export function createUserGameRoom(params: {
     minPlayers: effectiveMinPlayers,
     maxPlayers,
     timeLimitSec,
-    isPractice,
-    isPrivate: Boolean(isPractice || params.isPrivate || hasPassword),
+    isPractice: false,
+    isPrivate,
+    isLocked: false,
+    voiceEnabled,
     hasPassword,
     passwordHash: hasPassword ? hashRoomPassword(rawPassword) : null,
+    settings,
     hostUid: params.host.uid,
     status: 'WAITING',
     players: [],
     invitedUids: [],
+    kickedUids: [],
     lobbyMessages: [],
     lobbyEmotes: [],
     ludo: null,
     quiz: null,
     arcade: null,
+    chess: null,
+    carrom: null,
     kartRace: null,
     spaceTraitor: null,
     winnerUid: null,
@@ -1234,6 +2035,7 @@ export function createUserGameRoom(params: {
     winnerStreakCount: 0,
     xpAwardedByUid: {},
     cancelReason: null,
+    syncSeq: 1,
     createdAt: now,
     startedAt: null,
     finishedAt: null,
@@ -1263,43 +2065,10 @@ export function createUserGameRoom(params: {
     joinedAt: now,
   });
 
-  if (isPractice) {
-    // Fill seats up to spec.minPlayers with clearly labeled Practice bots (never in Paid mode)
-    const botsNeeded = Math.max(1, effectiveMinPlayers - room.players.length);
-    for (let i = 1; i <= botsNeeded; i++) {
-      room.players.push({
-        uid: `bot_${roomId}_${i}`,
-        rivoId: `BOT${String(i).padStart(3, '0')}`,
-        username: botsNeeded === 1 ? 'Practice Bot' : `Practice Bot ${i}`,
-        avatarUrl: '',
-        frameId: 'none',
-        vipLevel: 0,
-        level: 5,
-        isReady: true,
-        isHost: false,
-        isBot: true,
-        botLabel: GAME_MODE_RULES.free.botLabel,
-        isOffline: false,
-        offlineSinceMs: null,
-        forfeited: false,
-        paidCoins: 0,
-        score: 0,
-        voxelCharacter: getPresetVoxelForSlot(i + 1),
-        selectedCar:
-          spec.id === 'kart_smash'
-            ? getRaceCarSelectionForUser(`bot_${roomId}_${i}`, { isBot: true, slotIndex: i })
-            : undefined,
-        joinedAt: now,
-      });
-    }
-  }
-
   assignBoardTeams(room);
   recalculateEscrow(room);
   liveGameRooms.set(room.id, room);
-  if (!isPractice) {
-    persistStore();
-  }
+  persistStore();
   return room;
 }
 
@@ -1319,26 +2088,45 @@ export function findOrCreateQuickMatchRoom(params: {
 }): { room: GameRoomRecord; joinedExisting: boolean } {
   const spec = PLAY_TOGETHER_GAME_MAP[params.gameId];
   if (!spec) throw new Error('Unknown game selected.');
+  const centralRule = getResolvedGameRule(params.gameId, getStore().gameConfig);
+  if (!centralRule.enabled) {
+    throw new Error(`${spec.name} is temporarily disabled by admin.`);
+  }
   const mode: GameRoomMode = params.mode === 'PAID' ? 'PAID' : 'FREE';
   const entryFeeCoins =
     mode === 'PAID'
       ? Math.max(10, Math.min(50_000, Math.floor(Number(params.entryFeeCoins) || spec.defaultEntryCoins || 100)))
       : 0;
 
-  // Prefer an open public waiting room for this game & mode with the most players already waiting
+  // ELO-aware fair matchmaking: skip locked/kicked/blocked lobbies, match closest skill first
+  const myElo = getUserEloForGame(params.player.uid, params.gameId);
   const candidates = Array.from(liveGameRooms.values())
     .filter(
       (r) =>
         r.gameId === params.gameId &&
         r.status === 'WAITING' &&
         !r.isPrivate &&
+        !r.isLocked &&
         !r.hasPassword &&
         !r.isPractice &&
         r.mode === mode &&
         r.entryFeeCoins === entryFeeCoins &&
+        !r.kickedUids.includes(params.player.uid) &&
+        !r.players.some((p) => arePlayersBlockedBetween(params.player.uid, p.uid)) &&
         (r.players.some((p) => p.uid === params.player.uid) || r.players.length < r.maxPlayers)
     )
-    .sort((a, b) => b.players.length - a.players.length);
+    .sort((a, b) => {
+      const avgA =
+        a.players.reduce((s, p) => s + getUserEloForGame(p.uid, params.gameId), 0) /
+        Math.max(1, a.players.length);
+      const avgB =
+        b.players.reduce((s, p) => s + getUserEloForGame(p.uid, params.gameId), 0) /
+        Math.max(1, b.players.length);
+      const eloDiffA = Math.abs(avgA - myElo);
+      const eloDiffB = Math.abs(avgB - myElo);
+      if (Math.abs(eloDiffA - eloDiffB) > 150) return eloDiffA - eloDiffB;
+      return b.players.length - a.players.length;
+    });
 
   if (candidates.length > 0) {
     const target = candidates[0];
@@ -1350,10 +2138,10 @@ export function findOrCreateQuickMatchRoom(params: {
     gameId: params.gameId,
     mode,
     entryFeeCoins,
-    maxPlayers: spec.maxPlayers,
+    maxPlayers: centralRule.maxPlayers,
     isPrivate: false,
     isPractice: false,
-    timeLimitSec: spec.defaultTimeLimitSec,
+    timeLimitSec: centralRule.turnTimeoutSec,
     title: `${spec.name} Quick Match`,
     host: params.player,
   });
@@ -1380,20 +2168,20 @@ export function joinUserGameRoom(params: {
     existing.offlineSinceMs = null;
     return room;
   }
-  if (room.isPractice) {
-    throw new Error('Practice rooms are solo training sessions against bots.');
-  }
   if (room.status !== 'WAITING') {
     throw new Error('This game room has already started or closed.');
   }
+  if (room.isLocked) {
+    throw new Error('This lobby is currently locked by the host.');
+  }
+  if (Array.isArray(room.kickedUids) && room.kickedUids.includes(player.uid)) {
+    throw new Error('You were removed from this lobby by the host.');
+  }
+  if (room.players.some((p) => arePlayersBlockedBetween(player.uid, p.uid))) {
+    throw new Error('Cannot join this lobby due to player block settings.');
+  }
   if (room.players.length >= room.maxPlayers) {
-    // In Free mode, allow replacing a Practice bot seat when a real player joins
-    const botIdx = room.mode === 'FREE' ? room.players.findIndex((p) => p.isBot) : -1;
-    if (botIdx !== -1) {
-      room.players.splice(botIdx, 1);
-    } else {
-      throw new Error(`Room is full (${room.maxPlayers}/${room.maxPlayers} players).`);
-    }
+    throw new Error(`Room is full (${room.maxPlayers}/${room.maxPlayers} players).`);
   }
   if (room.hasPassword && room.passwordHash) {
     const attempt = String(params.password || '').trim();
@@ -1412,7 +2200,7 @@ export function joinUserGameRoom(params: {
     frameId: player.frameId,
     vipLevel: player.vipLevel,
     level: Math.max(1, Math.floor(Number(player.level || 1))),
-    isReady: true,
+    isReady: false,
     isHost: false,
     isBot: false,
     isOffline: false,
@@ -1427,64 +2215,151 @@ export function joinUserGameRoom(params: {
   });
   assignBoardTeams(room);
   recalculateEscrow(room);
-  room.updatedAt = now;
+  bumpRoomSync(room, now);
   persistStore();
   return room;
 }
 
-export function fillPracticeBotsInUserGameRoom(room: GameRoomRecord, actorUid: string): GameRoomRecord {
+export function kickPlayerFromGameRoom(
+  room: GameRoomRecord,
+  actorUid: string,
+  targetUid: string
+): { refundedCoins: number } {
   if (room.hostUid !== actorUid) {
-    throw new Error('Only the room host can add Practice bots.');
+    throw new Error('Only the room host can remove players.');
   }
   if (room.status !== 'WAITING') {
-    throw new Error('Bots can only be added while waiting in the lobby.');
+    throw new Error('Players can only be removed before the match starts.');
   }
-  if (room.mode === 'PAID') {
-    throw new Error('Paid mode only allows real players. Practice bots are only available in Free mode.');
+  if (targetUid === actorUid) {
+    throw new Error('Host cannot kick themselves.');
   }
-  const spec = PLAY_TOGETHER_GAME_MAP[room.gameId];
-  if (!spec) throw new Error('Invalid game.');
-
-  const targetCount = Math.max(spec.minPlayers, room.minPlayers);
-  if (room.players.length >= room.maxPlayers) {
-    throw new Error('Room is already full.');
+  const idx = room.players.findIndex((p) => p.uid === targetUid);
+  if (idx === -1) {
+    throw new Error('Player not found in this lobby.');
   }
-  const desiredCount = room.players.length < targetCount ? targetCount : room.maxPlayers;
-  const now = new Date().toISOString();
-  let nextBotNum = room.players.filter((p) => p.isBot).length + 1;
-  while (room.players.length < desiredCount && room.players.length < room.maxPlayers) {
-    room.players.push({
-      uid: `bot_${room.id}_${nextBotNum}_${crypto.randomBytes(2).toString('hex')}`,
-      rivoId: `BOT${String(nextBotNum).padStart(3, '0')}`,
-      username: `Practice Bot ${nextBotNum}`,
-      avatarUrl: '',
-      frameId: 'none',
-      vipLevel: 0,
-      level: 5,
-      isReady: true,
-      isHost: false,
-      isBot: true,
-      botLabel: GAME_MODE_RULES.free.botLabel,
-      isOffline: false,
-      offlineSinceMs: null,
-      forfeited: false,
-      paidCoins: 0,
-      score: 0,
-      voxelCharacter: getPresetVoxelForSlot(room.players.length + 1),
-      selectedCar:
-        room.gameId === 'kart_smash'
-          ? getRaceCarSelectionForUser(`bot_${nextBotNum}`, {
-              isBot: true,
-              slotIndex: room.players.length,
-            })
-          : undefined,
-      joinedAt: now,
-    });
-    nextBotNum += 1;
+  const target = room.players[idx];
+  let refundedCoins = 0;
+  if (target.paidCoins > 0) {
+    refundEntryFee(target.uid, target.paidCoins, room, 'Removed from lobby by host');
+    refundedCoins = target.paidCoins;
+    target.paidCoins = 0;
   }
+  room.players.splice(idx, 1);
+  if (!Array.isArray(room.kickedUids)) room.kickedUids = [];
+  if (!room.kickedUids.includes(targetUid)) room.kickedUids.push(targetUid);
   assignBoardTeams(room);
-  room.updatedAt = now;
+  recalculateEscrow(room);
+  bumpRoomSync(room);
+  persistStore();
+  return { refundedCoins };
+}
+
+export function toggleGameRoomLock(
+  room: GameRoomRecord,
+  actorUid: string,
+  locked?: boolean
+): GameRoomRecord {
+  if (room.hostUid !== actorUid) {
+    throw new Error('Only the room host can lock or unlock this lobby.');
+  }
+  if (room.status !== 'WAITING') {
+    throw new Error('Lobby lock can only be changed before the match starts.');
+  }
+  room.isLocked = typeof locked === 'boolean' ? locked : !room.isLocked;
+  bumpRoomSync(room);
+  persistStore();
   return room;
+}
+
+export function transferGameRoomHost(
+  room: GameRoomRecord,
+  actorUid: string,
+  targetUid: string
+): GameRoomRecord {
+  if (room.hostUid !== actorUid) {
+    throw new Error('Only the current host can transfer ownership.');
+  }
+  if (targetUid === actorUid) return room;
+  const target = room.players.find((p) => p.uid === targetUid && !p.isBot && !p.forfeited);
+  if (!target) {
+    throw new Error('Target player must be an active member of this room.');
+  }
+  room.hostUid = target.uid;
+  room.players.forEach((p) => {
+    p.isHost = p.uid === target.uid;
+    if (p.isHost) p.isReady = true;
+  });
+  bumpRoomSync(room);
+  persistStore();
+  return room;
+}
+
+export function toggleGameRoomVoice(
+  room: GameRoomRecord,
+  actorUid: string,
+  enabled?: boolean
+): GameRoomRecord {
+  if (room.hostUid !== actorUid) {
+    throw new Error('Only the room host can toggle voice chat for this room.');
+  }
+  const centralRule = getResolvedGameRule(room.gameId, getStore().gameConfig);
+  const next = typeof enabled === 'boolean' ? enabled : !room.voiceEnabled;
+  if (next && !centralRule.voiceEnabled) {
+    throw new Error('Voice chat is currently disabled for this game by admin.');
+  }
+  room.voiceEnabled = next;
+  bumpRoomSync(room);
+  persistStore();
+  return room;
+}
+
+export function updateGameRoomSettings(
+  room: GameRoomRecord,
+  actorUid: string,
+  patch: {
+    maxPlayers?: number;
+    timeLimitSec?: number;
+    isPrivate?: boolean;
+    settings?: Partial<GameRoomSettings>;
+  }
+): GameRoomRecord {
+  if (room.hostUid !== actorUid) {
+    throw new Error('Only the room host can update lobby settings.');
+  }
+  if (room.status !== 'WAITING') {
+    throw new Error('Game settings are locked once the match has started.');
+  }
+  const centralRule = getResolvedGameRule(room.gameId, getStore().gameConfig);
+  if (typeof patch.maxPlayers === 'number' && Number.isFinite(patch.maxPlayers)) {
+    const minAllowed = Math.max(centralRule.minPlayers, room.players.length);
+    room.maxPlayers = Math.max(minAllowed, Math.min(centralRule.maxPlayers, Math.floor(patch.maxPlayers)));
+  }
+  if (typeof patch.timeLimitSec === 'number' && Number.isFinite(patch.timeLimitSec)) {
+    room.timeLimitSec = Math.max(10, Math.min(120, Math.floor(patch.timeLimitSec)));
+  }
+  if (typeof patch.isPrivate === 'boolean') {
+    if (patch.isPrivate && centralRule.allowPrivate === false) {
+      throw new Error('Private lobbies are disabled for this game.');
+    }
+    if (!patch.isPrivate && centralRule.allowPublic === false) {
+      throw new Error('Public lobbies are disabled for this game.');
+    }
+    room.isPrivate = patch.isPrivate;
+  }
+  if (patch.settings && typeof patch.settings === 'object') {
+    room.settings = sanitizeRoomSettings(room.gameId, {
+      ...(room.settings || {}),
+      ...patch.settings,
+    });
+  }
+  bumpRoomSync(room);
+  persistStore();
+  return room;
+}
+
+export function fillPracticeBotsInUserGameRoom(_room: GameRoomRecord, _actorUid: string): GameRoomRecord {
+  throw new Error('Bots and AI opponents are disabled. Play with real RIVO users.');
 }
 
 export function sendGameRoomChat(room: GameRoomRecord, uid: string, rawText: string): GameLobbyChatMessage {
@@ -1535,13 +2410,16 @@ export function toggleUserGameRoomReady(room: GameRoomRecord, uid: string, expli
   const player = room.players.find((p) => p.uid === uid);
   if (!player) throw new Error('You are not a member of this game room.');
   player.isReady = typeof explicit === 'boolean' ? explicit : !player.isReady;
-  room.updatedAt = new Date().toISOString();
+  bumpRoomSync(room);
   return room;
 }
 
 export function inviteToUserGameRoom(room: GameRoomRecord, actorUid: string, targetUid: string): GameRoomRecord {
   if (!room.players.some((p) => p.uid === actorUid)) {
     throw new Error('Only players in this game room can send invites.');
+  }
+  if (arePlayersBlockedBetween(actorUid, targetUid)) {
+    throw new Error('Cannot invite a blocked player.');
   }
   if (!room.invitedUids.includes(targetUid)) {
     room.invitedUids.push(targetUid);
@@ -1572,9 +2450,10 @@ export function leaveUserGameRoom(room: GameRoomRecord, uid: string): {
     if (room.players.length === 0 || humanRemaining.length === 0) {
       room.status = 'CANCELLED';
       room.cancelReason = 'All players left the lobby';
+      clearBotTurnTimer(room.id);
       recalculateEscrow(room);
-      room.updatedAt = new Date().toISOString();
-      if (!room.isPractice) persistStore();
+      bumpRoomSync(room);
+      persistStore();
       return { refundedCoins, roomCancelled: true };
     }
     if (room.hostUid === uid) {
@@ -1586,15 +2465,26 @@ export function leaveUserGameRoom(room: GameRoomRecord, uid: string): {
     }
     assignBoardTeams(room);
     recalculateEscrow(room);
-    room.updatedAt = new Date().toISOString();
-    if (!room.isPractice) persistStore();
+    bumpRoomSync(room);
+    persistStore();
     return { refundedCoins, roomCancelled: false };
   }
 
   if (room.status === 'PLAYING' && room.players.length >= 2) {
+    player.forfeited = true;
     const remaining = room.players.filter((p) => p.uid !== uid && !p.forfeited);
     if (remaining.length === 1) {
       payoutWinner(room, remaining[0].uid, { singleWinnerOnly: true });
+    } else if (room.hostUid === uid && remaining.length > 0) {
+      room.hostUid = remaining[0].uid;
+      room.players.forEach((p) => {
+        p.isHost = p.uid === room.hostUid;
+      });
+      bumpRoomSync(room);
+      persistStore();
+    } else {
+      bumpRoomSync(room);
+      persistStore();
     }
   }
   return { refundedCoins, roomCancelled: false };
@@ -1619,14 +2509,21 @@ export function cancelUserGameRoom(room: GameRoomRecord, reason = 'Cancelled by 
   }
   room.status = 'CANCELLED';
   room.cancelReason = reason;
+  clearBotTurnTimer(room.id);
   recalculateEscrow(room);
-  room.updatedAt = new Date().toISOString();
+  bumpRoomSync(room);
   if (!room.isPractice) persistStore();
   return { totalRefundedCoins, refundedCount };
 }
 
 function initializeMatchState(room: GameRoomRecord) {
+  clearBotTurnTimer(room.id);
   room.status = 'PLAYING';
+  room.isPaused = false;
+  room.pausedAtMs = null;
+  room.pausedByUid = null;
+  room.isDraw = false;
+  room.tiedWinnerUids = [];
   room.winnerUid = null;
   room.winnerName = null;
   room.payoutCoins = 0;
@@ -1640,38 +2537,39 @@ function initializeMatchState(room: GameRoomRecord) {
     p.forfeited = false;
   });
   assignBoardTeams(room);
+  const centralRule = getResolvedGameRule(room.gameId, getStore().gameConfig);
+  const settings = room.settings || {};
+
+  room.ludo = null;
+  room.quiz = null;
+  room.arcade = null;
+  room.chess = null;
+  room.carrom = null;
+  room.kartRace = null;
+  room.spaceTraitor = null;
 
   if (room.gameId === 'ludo_royale') {
-    room.ludo = createLudoState(room.players);
-    room.quiz = null;
-    room.arcade = null;
-    room.kartRace = null;
-    room.spaceTraitor = null;
+    room.ludo = createLudoState(room.players, centralRule.turnTimeoutSec);
   } else if (room.gameId === 'quiz_battle') {
-    room.quiz = createQuizState(room.timeLimitSec);
-    room.ludo = null;
-    room.arcade = null;
-    room.kartRace = null;
-    room.spaceTraitor = null;
+    room.quiz = createQuizState(room.timeLimitSec || centralRule.turnTimeoutSec, settings);
+  } else if (room.gameId === 'chess_duel') {
+    room.chess = createChessState({
+      whiteUid: room.players[0].uid,
+      blackUid: room.players[1]?.uid || room.players[0].uid,
+      timeControlId: settings.timeControlId || 'BLITZ_5M',
+      allowUndo: Boolean(settings.allowUndo),
+      boardTheme: settings.boardTheme || 'classic_emerald',
+    });
+  } else if (room.gameId === 'carrom_adda') {
+    room.carrom = createCarromState(room.players, settings.boardTheme || 'rosewood_gold');
   } else if (room.gameId === 'kart_smash') {
-    room.kartRace = createKartRaceState(room.players);
-    room.ludo = null;
-    room.quiz = null;
-    room.arcade = null;
-    room.spaceTraitor = null;
+    room.kartRace = createKartRaceState(room.players, settings);
   } else if (room.gameId === 'space_traitor') {
     room.spaceTraitor = createSpaceTraitorState(room.players);
-    room.ludo = null;
-    room.quiz = null;
-    room.arcade = null;
-    room.kartRace = null;
   } else {
-    room.arcade = createArcadeState(room.gameId, room.players);
-    room.ludo = null;
-    room.quiz = null;
-    room.kartRace = null;
-    room.spaceTraitor = null;
+    room.arcade = createArcadeState(room.gameId, room.players, settings);
   }
+  bumpRoomSync(room);
 }
 
 export function startUserGameRoom(room: GameRoomRecord, actorUid: string): GameRoomRecord {
@@ -1683,6 +2581,10 @@ export function startUserGameRoom(room: GameRoomRecord, actorUid: string): GameR
   }
   const spec = PLAY_TOGETHER_GAME_MAP[room.gameId];
   if (!spec) throw new Error('Invalid game.');
+  const centralRule = getResolvedGameRule(room.gameId, getStore().gameConfig);
+  if (!centralRule.enabled) {
+    throw new Error(`${spec.name} is temporarily disabled by admin.`);
+  }
 
   // Strictly block bots in Paid mode
   if (room.mode === 'PAID' && room.players.some((p) => p.isBot)) {
@@ -1690,7 +2592,7 @@ export function startUserGameRoom(room: GameRoomRecord, actorUid: string): GameR
   }
 
   // Strictly enforce minimum players before starting (both Free and Paid)
-  const requiredNow = Math.max(spec.minPlayers, room.minPlayers || spec.minPlayers);
+  const requiredNow = Math.max(centralRule.minPlayers, room.minPlayers || centralRule.minPlayers);
   const eligibleCount =
     room.mode === 'PAID'
       ? room.players.filter((p) => !p.isBot).length
@@ -1701,8 +2603,8 @@ export function startUserGameRoom(room: GameRoomRecord, actorUid: string): GameR
       `Need ${needed} more ${room.mode === 'PAID' ? 'real ' : ''}player${needed === 1 ? '' : 's'} to start (minimum ${requiredNow}).`
     );
   }
-  if (room.players.length > spec.maxPlayers) {
-    throw new Error(`Maximum ${spec.maxPlayers} players allowed for ${spec.name}.`);
+  if (room.players.length > centralRule.maxPlayers) {
+    throw new Error(`Maximum ${centralRule.maxPlayers} players allowed for ${spec.name}.`);
   }
 
   const unready = room.players.filter((p) => !p.isHost && !p.isBot && !p.isReady);
@@ -1710,6 +2612,106 @@ export function startUserGameRoom(room: GameRoomRecord, actorUid: string): GameR
     throw new Error(`Waiting for ${unready.map((p) => p.username).join(', ')} to tap Ready.`);
   }
 
+  const now = new Date().toISOString();
+  room.startedAt = now;
+  room.updatedAt = now;
+  initializeMatchState(room);
+  runPracticeBotTurnsIfNeeded(room);
+  if (!room.isPractice) persistStore();
+  return room;
+}
+
+export function pauseUserGameRoom(room: GameRoomRecord, actorUid: string): GameRoomRecord {
+  if (room.status !== 'PLAYING') {
+    throw new Error('Only an active match can be paused.');
+  }
+  if (!room.players.some((p) => p.uid === actorUid)) {
+    throw new Error('You must be a player in this match to pause.');
+  }
+  if (room.hostUid !== actorUid) {
+    throw new Error('Only the room host can pause the match.');
+  }
+  const centralRule = getResolvedGameRule(room.gameId, getStore().gameConfig);
+  if (!centralRule.pauseAllowed) {
+    throw new Error('Pausing is disabled for this game.');
+  }
+  if (room.isPaused) {
+    return room;
+  }
+  clearBotTurnTimer(room.id);
+  room.isPaused = true;
+  room.pausedAtMs = Date.now();
+  room.pausedByUid = actorUid;
+  bumpRoomSync(room);
+  if (!room.isPractice) persistStore();
+  return room;
+}
+
+export function resumeUserGameRoom(room: GameRoomRecord, actorUid: string): GameRoomRecord {
+  if (room.status !== 'PLAYING') {
+    throw new Error('Only an active match can be resumed.');
+  }
+  if (room.hostUid !== actorUid && room.pausedByUid !== actorUid) {
+    throw new Error('Only the room host can resume the match.');
+  }
+  if (!room.isPaused) {
+    return room;
+  }
+  const nowMs = Date.now();
+  const pausedDurationMs = Math.max(0, nowMs - (room.pausedAtMs || nowMs));
+  // Shift active timers forward so turns, races, and offline grace clocks do not expire while paused
+  if (room.ludo && room.ludo.turnStartedAtMs) {
+    room.ludo.turnStartedAtMs += pausedDurationMs;
+  }
+  if (room.quiz && room.quiz.roundStartedAtMs) {
+    room.quiz.roundStartedAtMs += pausedDurationMs;
+  }
+  if (room.chess) {
+    room.chess.lastTurnStartedAtMs += pausedDurationMs;
+  }
+  if (room.kartRace) {
+    room.kartRace.countdownEndsAtMs += pausedDurationMs;
+    room.kartRace.raceStartedAtMs += pausedDurationMs;
+    if (room.kartRace.firstFinishAtMs !== null) {
+      room.kartRace.firstFinishAtMs += pausedDurationMs;
+    }
+    for (const r of Object.values(room.kartRace.racers)) {
+      r.lastUpdateMs += pausedDurationMs;
+      if (r.turboUntilMs > 0) r.turboUntilMs += pausedDurationMs;
+      if (r.shieldUntilMs > 0) r.shieldUntilMs += pausedDurationMs;
+      if (r.slowedUntilMs > 0) r.slowedUntilMs += pausedDurationMs;
+    }
+    for (const b of room.kartRace.itemBoxes || []) {
+      if (b.respawnAtMs > 0) b.respawnAtMs += pausedDurationMs;
+    }
+  }
+  for (const p of room.players) {
+    if (p.offlineSinceMs) {
+      p.offlineSinceMs += pausedDurationMs;
+    }
+  }
+  room.isPaused = false;
+  room.pausedAtMs = null;
+  room.pausedByUid = null;
+  bumpRoomSync(room, new Date(nowMs).toISOString());
+  runPracticeBotTurnsIfNeeded(room);
+  if (!room.isPractice) persistStore();
+  return room;
+}
+
+export function restartUserGameRoom(room: GameRoomRecord, actorUid: string): GameRoomRecord {
+  if (room.status === 'FINISHED') {
+    return playAgainUserGameRoom(room, actorUid);
+  }
+  if (room.status !== 'PLAYING') {
+    throw new Error('Match cannot be restarted in its current state.');
+  }
+  if (room.hostUid !== actorUid) {
+    throw new Error('Only the room host can restart an active match.');
+  }
+  if (room.mode === 'PAID') {
+    throw new Error('Paid matches cannot be restarted mid-game. Finish or cancel to issue refunds.');
+  }
   const now = new Date().toISOString();
   room.startedAt = now;
   room.updatedAt = now;
@@ -1729,8 +2731,12 @@ export function playAgainUserGameRoom(room: GameRoomRecord, actorUid: string): G
 
   const spec = PLAY_TOGETHER_GAME_MAP[room.gameId];
   if (!spec) throw new Error('Invalid game.');
+  const centralRule = getResolvedGameRule(room.gameId, getStore().gameConfig);
+  if (!centralRule.enabled) {
+    throw new Error(`${spec.name} is temporarily disabled by admin.`);
+  }
 
-  const requiredNow = Math.max(spec.minPlayers, room.minPlayers || spec.minPlayers);
+  const requiredNow = Math.max(centralRule.minPlayers, room.minPlayers || centralRule.minPlayers);
   if (room.mode === 'PAID') {
     if (room.players.some((p) => p.isBot)) {
       throw new Error('Paid mode only allows real players (no bots).');
@@ -1776,86 +2782,35 @@ function advanceArcadeTurnOrFinish(room: GameRoomRecord, arcade: ArcadeGameState
   }
   if (arcade.round > arcade.maxRounds) {
     const sorted = [...room.players].sort((a, b) => b.score - a.score);
+    const topScore = sorted[0]?.score ?? 0;
+    const tiedWinners = sorted.filter((p) => p.score === topScore);
     const winner = sorted[0];
     arcade.phase = 'FINISHED';
-    arcade.winnerUid = winner.uid;
-    arcade.lastAction = `${winner.username} wins with ${winner.score} pts!`;
-    payoutWinner(room, winner.uid);
+    if (tiedWinners.length > 1) {
+      arcade.winnerUid = winner.uid;
+      arcade.lastAction = `Match tied at ${topScore} pts between ${tiedWinners.map((w) => w.username).join(' & ')}!`;
+      payoutWinner(room, winner.uid, { tiedWinnerUids: tiedWinners.map((w) => w.uid) });
+    } else {
+      arcade.winnerUid = winner.uid;
+      arcade.lastAction = `${winner.username} wins with ${winner.score} pts!`;
+      payoutWinner(room, winner.uid);
+    }
   }
 }
 
-function runPracticeBotTurnsIfNeeded(room: GameRoomRecord) {
-  if (room.mode !== 'FREE' || room.status !== 'PLAYING' || !room.players.some((p) => p.isBot)) {
-    return;
-  }
+export function needsPracticeBotTurn(_room: GameRoomRecord): boolean {
+  return false;
+}
 
-  // Quiz: automatically answer for bots once human has answered
-  if (room.gameId === 'quiz_battle' && room.quiz && room.quiz.phase === 'QUESTION') {
-    const q = room.quiz.questions[room.quiz.currentRound];
-    const roundIdx = room.quiz.currentRound;
-    if (!q) return;
-    const roundAnswers = room.quiz.answersByRound[roundIdx] || {};
-    const anyHumanAnswered = room.players.some((p) => !p.isBot && Boolean(roundAnswers[p.uid]));
-    if (!anyHumanAnswered) return;
-    for (const bot of room.players) {
-      if (!bot.isBot || roundAnswers[bot.uid]) continue;
-      const pickCorrect = Math.random() < 0.65;
-      const optionIndex = pickCorrect ? q.correctIndex : (q.correctIndex + 1 + crypto.randomInt(0, 3)) % 4;
-      const isCorrect = optionIndex === q.correctIndex;
-      const pointsEarned = isCorrect ? 100 + crypto.randomInt(10, 35) : 0;
-      roundAnswers[bot.uid] = {
-        optionIndex,
-        isCorrect,
-        pointsEarned,
-        elapsedMs: 3200,
-      };
-      bot.score += pointsEarned;
-    }
-    room.quiz.answersByRound[roundIdx] = roundAnswers;
-    if (Object.keys(roundAnswers).length >= room.players.length) {
-      room.quiz.phase = 'REVEAL';
-      room.quiz.lastSummary = `Round ${roundIdx + 1} complete! Correct answer: ${q.options[q.correctIndex]}.`;
-    }
-    return;
-  }
+export function executeSinglePracticeBotStep(_room: GameRoomRecord): {
+  stepped: boolean;
+  delayAfterMs: number;
+} {
+  return { stepped: false, delayAfterMs: 0 };
+}
 
-  // Turn-based games (Ludo & Arcade)
-  let guard = 0;
-  while (room.status === 'PLAYING' && guard < 12) {
-    guard += 1;
-    if (room.gameId === 'ludo_royale' && room.ludo) {
-      const active = room.players[room.ludo.turnIndex];
-      if (!active || !active.isBot) break;
-      if (room.ludo.phase === 'ROLL') {
-        executeSingleGameAction(room, active.uid, { type: 'ROLL' });
-      } else if (room.ludo.phase === 'MOVE' && room.ludo.movableTokenIndices.length > 0) {
-        const pick = room.ludo.movableTokenIndices[0];
-        executeSingleGameAction(room, active.uid, { type: 'MOVE', tokenIndex: pick });
-      } else {
-        break;
-      }
-      continue;
-    }
-    if (room.arcade && room.arcade.phase !== 'FINISHED') {
-      const active = room.players[room.arcade.turnIndex];
-      if (!active || !active.isBot) break;
-      if (room.gameId === 'space_traitor') {
-        executeSingleGameAction(room, active.uid, { type: Math.random() < 0.5 ? 'REPAIR' : 'SCAN_CREW' });
-      } else if (room.gameId === 'carrom_adda') {
-        executeSingleGameAction(room, active.uid, { target: 'COIN', power: 72 });
-      } else if (room.gameId === 'pool_8ball') {
-        executeSingleGameAction(room, active.uid, { shotType: Math.random() < 0.4 ? 'BANK' : 'CLEAN' });
-      } else if (room.gameId === 'chess_duel') {
-        executeSingleGameAction(room, active.uid, { tactic: Math.random() < 0.4 ? 'FORK' : 'DEVELOP' });
-      } else if (room.gameId === 'lucky_fishing') {
-        executeSingleGameAction(room, active.uid, { depth: Math.random() < 0.45 ? 'DEEP_GOLD' : 'REEF' });
-      } else {
-        executeSingleGameAction(room, active.uid, { maneuver: Math.random() < 0.5 ? 'BOOST' : 'DRIFT' });
-      }
-      continue;
-    }
-    break;
-  }
+function runPracticeBotTurnsIfNeeded(_room: GameRoomRecord) {
+  // Bots & AI players are completely disabled — real registered users only.
 }
 
 export function processUserGameAction(
@@ -1875,6 +2830,9 @@ function executeSingleGameAction(
 ): GameRoomRecord {
   if (room.status !== 'PLAYING') {
     throw new Error('Game is not currently playing.');
+  }
+  if (room.isPaused) {
+    throw new Error('Game is paused. Resume the match to continue.');
   }
   const player = room.players.find((p) => p.uid === actorUid);
   if (!player) {
@@ -1915,14 +2873,14 @@ function executeSingleGameAction(
           ludo.lastAction = `${activePlayer.username} rolled ${LUDO_RULES_CONFIG.maxConsecutiveSixes} sixes in a row — turn cancelled!`;
           ludo.turnIndex = getNextActiveLudoTurnIndex(room, ludo.turnIndex);
           ludo.turnStartedAtMs = Date.now();
-          room.updatedAt = now;
+          bumpRoomSync(room, now);
           return room;
         }
       } else {
         ludo.consecutiveSixes = 0;
       }
 
-      const movable = getLudoMovableTokens(myTokens, roll);
+      const movable = getLudoMovableTokens(myTokens, roll, room.settings?.ludoExitRule || 'SIX_ONLY');
       ludo.movableTokenIndices = movable;
 
       if (movable.length === 0) {
@@ -1937,7 +2895,7 @@ function executeSingleGameAction(
           : `${activePlayer.username} rolled a ${roll}! Select a glowing token.`;
         ludo.turnStartedAtMs = Date.now();
       }
-      room.updatedAt = now;
+      bumpRoomSync(room, now);
       return room;
     }
 
@@ -1980,7 +2938,9 @@ function executeSingleGameAction(
                   captured.push({ uid: opp.uid, tokenIndex: t, fromPos: op });
                   oppTokens[t] = -1;
                   player.score += 50;
-                  bonusTurn = true;
+                  if (room.settings?.ludoFastCaptureBonus !== false) {
+                    bonusTurn = true;
+                  }
                   capturedSummary = ` Captured ${opp.username}'s token (+50 pts)!`;
                 }
               }
@@ -2024,7 +2984,7 @@ function executeSingleGameAction(
         ludo.consecutiveSixes = 0;
       }
       ludo.turnStartedAtMs = Date.now();
-      room.updatedAt = now;
+      bumpRoomSync(room, now);
       return room;
     }
 
@@ -2054,12 +3014,16 @@ function executeSingleGameAction(
         throw new Error('You already answered this round.');
       }
 
+      if (!quiz.streakByUid) quiz.streakByUid = {};
       const elapsedMs = Math.max(0, Date.now() - quiz.roundStartedAtMs);
       const isCorrect = optionIndex === question.correctIndex;
+      const nextStreak = isCorrect ? (quiz.streakByUid[actorUid] || 0) + 1 : 0;
+      quiz.streakByUid[actorUid] = nextStreak;
       const speedBonus = isCorrect
         ? Math.round(Math.max(0, 1 - elapsedMs / quiz.roundDurationMs) * 50)
         : 0;
-      const pointsEarned = isCorrect ? 100 + speedBonus : 0;
+      const streakBonus = isCorrect && nextStreak >= 2 ? Math.min(40, (nextStreak - 1) * 10) : 0;
+      const pointsEarned = isCorrect ? 100 + speedBonus + streakBonus : 0;
       quiz.answersByRound[roundIdx][actorUid] = {
         optionIndex,
         isCorrect,
@@ -2075,7 +3039,7 @@ function executeSingleGameAction(
       } else {
         quiz.lastSummary = `${player.username} locked in an answer (${answeredCount}/${room.players.length}).`;
       }
-      room.updatedAt = now;
+      bumpRoomSync(room, now);
       return room;
     }
 
@@ -2091,17 +3055,24 @@ function executeSingleGameAction(
       if (quiz.phase === 'QUESTION') {
         quiz.phase = 'REVEAL';
         quiz.lastSummary = `Time up! Correct answer: ${question.options[question.correctIndex]}.`;
-        room.updatedAt = now;
+        bumpRoomSync(room, now);
         return room;
       }
 
       if (roundIdx + 1 >= quiz.totalRounds) {
         const sorted = [...room.players].sort((a, b) => b.score - a.score);
+        const topScore = sorted[0]?.score ?? 0;
+        const tiedWinners = sorted.filter((p) => p.score === topScore);
         const top = sorted[0];
         quiz.phase = 'FINISHED';
         quiz.winnerUid = top.uid;
-        quiz.lastSummary = `${top.username} won Quiz Battle with ${top.score} pts!`;
-        payoutWinner(room, top.uid);
+        if (tiedWinners.length > 1) {
+          quiz.lastSummary = `Quiz Battle tied at ${topScore} pts between ${tiedWinners.map((w) => w.username).join(' & ')}!`;
+          payoutWinner(room, top.uid, { tiedWinnerUids: tiedWinners.map((w) => w.uid) });
+        } else {
+          quiz.lastSummary = `${top.username} won Quiz Battle with ${top.score} pts!`;
+          payoutWinner(room, top.uid);
+        }
         return room;
       }
 
@@ -2109,7 +3080,7 @@ function executeSingleGameAction(
       quiz.phase = 'QUESTION';
       quiz.roundStartedAtMs = Date.now();
       quiz.lastSummary = `Round ${quiz.currentRound + 1} of ${quiz.totalRounds} — Go!`;
-      room.updatedAt = now;
+      bumpRoomSync(room, now);
       return room;
     }
 
@@ -2127,11 +3098,152 @@ function executeSingleGameAction(
     if (endedNow) {
       finalizeSpaceTraitorMatch(room);
     }
-    room.updatedAt = now;
+    bumpRoomSync(room, now);
     return room;
   }
 
-  // ---- 4-8. ARCADE / TABLETOP 3D GAMES ----
+  // ---- 4. CHESS DUEL (REAL FIDE 8×8 SERVER ENGINE) ----
+  if (room.gameId === 'chess_duel' && room.chess) {
+    const chess = room.chess;
+    const type = String(action.type || 'MOVE').toUpperCase();
+    const myColor = chess.whiteUid === actorUid ? 'w' : chess.blackUid === actorUid ? 'b' : null;
+    if (!myColor) throw new Error('You are not seated in this Chess Duel.');
+
+    if (type === 'RESIGN') {
+      chess.status = 'RESIGNED';
+      chess.winnerColor = myColor === 'w' ? 'b' : 'w';
+      chess.endReason = `${player.username} resigned`;
+      chess.legalMoves = {};
+      const oppUid = myColor === 'w' ? chess.blackUid : chess.whiteUid;
+      payoutWinner(room, oppUid, { singleWinnerOnly: true });
+      return room;
+    }
+
+    if (type === 'OFFER_DRAW') {
+      if (chess.status !== 'ACTIVE') throw new Error('Match already ended.');
+      chess.drawOfferFromUid = actorUid;
+      bumpRoomSync(room, now);
+      return room;
+    }
+
+    if (type === 'RESPOND_DRAW') {
+      if (!chess.drawOfferFromUid || chess.drawOfferFromUid === actorUid) {
+        throw new Error('No pending draw offer from your opponent.');
+      }
+      if (action.accept) {
+        chess.status = 'DRAW_AGREED';
+        chess.winnerColor = 'DRAW';
+        chess.endReason = 'Draw by mutual agreement';
+        chess.drawOfferFromUid = null;
+        chess.legalMoves = {};
+        payoutWinner(room, chess.whiteUid, { tiedWinnerUids: [chess.whiteUid, chess.blackUid] });
+      } else {
+        chess.drawOfferFromUid = null;
+        bumpRoomSync(room, now);
+      }
+      return room;
+    }
+
+    if (type === 'REQUEST_UNDO') {
+      if (!chess.allowUndo) throw new Error('Undo is disabled for this Chess Duel.');
+      if (chess.history.length === 0) throw new Error('No moves to undo yet.');
+      chess.undoRequestFromUid = actorUid;
+      bumpRoomSync(room, now);
+      return room;
+    }
+
+    if (type === 'RESPOND_UNDO') {
+      if (!chess.undoRequestFromUid || chess.undoRequestFromUid === actorUid) {
+        throw new Error('No pending undo request from your opponent.');
+      }
+      if (action.accept) {
+        performChessUndo(chess);
+      } else {
+        chess.undoRequestFromUid = null;
+      }
+      bumpRoomSync(room, now);
+      return room;
+    }
+
+    // Default: MOVE
+    const fromSq = String(action.from || '').trim().toLowerCase();
+    const toSq = String(action.to || '').trim().toLowerCase();
+    const promoRaw = String(action.promotion || '').trim().toLowerCase();
+    const promotion = ['q', 'r', 'b', 'n'].includes(promoRaw)
+      ? (promoRaw as 'q' | 'r' | 'b' | 'n')
+      : undefined;
+
+    const { san, finished } = executeChessMove(chess, actorUid, fromSq, toSq, promotion);
+    if (san) {
+      player.score += 10 + (san.includes('x') ? 15 : 0) + (san.includes('+') ? 10 : 0);
+    }
+    if (finished) {
+      if (chess.winnerColor === 'DRAW') {
+        payoutWinner(room, chess.whiteUid, { tiedWinnerUids: [chess.whiteUid, chess.blackUid] });
+      } else if (chess.winnerColor === 'w') {
+        const wPlayer = room.players.find((p) => p.uid === chess.whiteUid);
+        if (wPlayer) wPlayer.score += 100;
+        payoutWinner(room, chess.whiteUid, { singleWinnerOnly: true });
+      } else if (chess.winnerColor === 'b') {
+        const bPlayer = room.players.find((p) => p.uid === chess.blackUid);
+        if (bPlayer) bPlayer.score += 100;
+        payoutWinner(room, chess.blackUid, { singleWinnerOnly: true });
+      }
+    } else {
+      bumpRoomSync(room, now);
+    }
+    return room;
+  }
+
+  // ---- 5. CARROM ADDA (AUTHORITATIVE 19-COIN PHYSICS ENGINE) ----
+  if (room.gameId === 'carrom_adda' && room.carrom) {
+    const carrom = room.carrom;
+    const activePlayer = room.players[carrom.turnIndex];
+    if (!activePlayer || activePlayer.uid !== actorUid) {
+      throw new Error(`It is ${activePlayer?.username || 'another player'}'s turn.`);
+    }
+    const strikerX = Number.isFinite(Number(action.strikerX))
+      ? Math.max(0.05, Math.min(0.95, Number(action.strikerX)))
+      : 0.5;
+    const angleDeg = Number.isFinite(Number(action.angle)) ? Number(action.angle) : 0;
+    const power = Number.isFinite(Number(action.power)) ? Number(action.power) : 70;
+
+    const outcome = simulateCarromShot(carrom, actorUid, strikerX, angleDeg, power);
+    player.score = Math.max(0, player.score + outcome.pointsAwarded);
+
+    if (carrom.winnerSide) {
+      const winnerPlayers = room.players.filter(
+        (p) => (carrom.colorByUid[p.uid] || 'WHITE') === carrom.winnerSide
+      );
+      const topWinner = winnerPlayers.sort((a, b) => b.score - a.score)[0] || player;
+      if (winnerPlayers.length > 1) {
+        payoutWinner(room, topWinner.uid, { tiedWinnerUids: winnerPlayers.map((w) => w.uid) });
+      } else {
+        payoutWinner(room, topWinner.uid, { singleWinnerOnly: true });
+      }
+      return room;
+    }
+
+    if (!outcome.keepTurn) {
+      carrom.turnIndex = (carrom.turnIndex + 1) % room.players.length;
+    }
+    carrom.strikerBaseline = getCarromBaselineForPlayer(carrom.turnIndex, room.players.length);
+    bumpRoomSync(room, now);
+    return room;
+  }
+
+  // ---- 6. KART SMASH POWER-UP ITEM USE ----
+  if (room.gameId === 'kart_smash' && room.kartRace) {
+    const type = String(action.type || '').toUpperCase();
+    if (type === 'USE_ITEM') {
+      useKartRaceItem(room, actorUid);
+      bumpRoomSync(room, now);
+      return room;
+    }
+    throw new Error('Kart Smash uses real-time telemetry updates.');
+  }
+
+  // ---- 7-8. ARCADE / TABLETOP 3D GAMES (POOL 8-BALL & LUCKY FISHING) ----
   if (room.arcade) {
     const arcade = room.arcade;
     const type = String(action.type || '').toUpperCase();
@@ -2147,7 +3259,7 @@ function executeSingleGameAction(
       if (type === 'CALL_MEETING') {
         arcade.phase = 'MEETING';
         arcade.lastAction = `${player.username} slammed the Emergency Button! Cast your accusation.`;
-        room.updatedAt = now;
+        bumpRoomSync(room, now);
         return room;
       }
       if (type === 'VOTE') {
@@ -2160,7 +3272,7 @@ function executeSingleGameAction(
           ? `${player.username} exposed the Space Traitor (+${pts} pts)!`
           : `${player.username} interrogated a crewmate (+${pts} pts).`;
         advanceArcadeTurnOrFinish(room, arcade);
-        room.updatedAt = now;
+        bumpRoomSync(room, now);
         return room;
       }
       const pts = type === 'SCAN_CREW' ? 15 + crypto.randomInt(5, 25) : 20 + crypto.randomInt(0, 15);
@@ -2171,7 +3283,7 @@ function executeSingleGameAction(
           ? `${player.username} scanned the reactor deck (+${pts} pts).`
           : `${player.username} repaired starship wiring (+${pts} pts)!`;
       advanceArcadeTurnOrFinish(room, arcade);
-      room.updatedAt = now;
+      bumpRoomSync(room, now);
       return room;
     }
 
@@ -2216,28 +3328,120 @@ function executeSingleGameAction(
         pocketed: pocketedCount,
       };
       advanceArcadeTurnOrFinish(room, arcade);
-      room.updatedAt = now;
+      bumpRoomSync(room, now);
       return room;
     }
 
     if (room.gameId === 'pool_8ball') {
+      if (!Array.isArray(arcade.data.balls) || arcade.data.balls.length < 16) {
+        arcade.data.balls = createStandard16PoolBalls();
+      }
+      if (!arcade.data.groupsByUid) {
+        arcade.data.groupsByUid = {};
+      }
+      const balls = arcade.data.balls as PoolBallState[];
+
+      if (type === 'PLACE_CUE_BALL') {
+        if (arcade.data.ballInHandUid && arcade.data.ballInHandUid !== player.uid) {
+          throw new Error('Only the player with ball-in-hand can place the cue ball.');
+        }
+        const desiredX = Number(action.x);
+        const desiredY = Number(action.y);
+        if (!Number.isFinite(desiredX) || !Number.isFinite(desiredY)) {
+          throw new Error('Invalid cue ball coordinates.');
+        }
+        const clamped = findSafePoolCueSpot(balls, desiredX, desiredY);
+        const cue = balls.find((b) => b.num === 0);
+        if (cue) {
+          cue.x = clamped.x;
+          cue.y = clamped.y;
+          cue.pocketed = false;
+        }
+        arcade.data.ballInHandUid = null;
+        arcade.data.foulReason = null;
+        arcade.lastAction = `${player.username} placed the cue ball. Aim & shoot!`;
+        room.syncSeq = (room.syncSeq || 1) + 1;
+        room.updatedAt = now;
+        return room;
+      }
+
+      const hasPhysicsShot =
+        typeof action.angle === 'number' &&
+        Number.isFinite(action.angle) &&
+        typeof action.power === 'number' &&
+        Number.isFinite(action.power);
+
+      if (!hasPhysicsShot) {
+        // Legacy fallback for simplified round-based progression tests
+        const shotType = String(action.shotType || 'CLEAN');
+        const angle = Number.isFinite(Number(action.angle)) ? Number(action.angle) : 0;
+        const power = Math.max(20, Math.min(100, Number(action.power) || 72));
+        const spinX = Number.isFinite(Number(action.spinX))
+          ? Math.max(-1, Math.min(1, Number(action.spinX)))
+          : 0;
+        const spinY = Number.isFinite(Number(action.spinY))
+          ? Math.max(-1, Math.min(1, Number(action.spinY)))
+          : 0;
+        const pts = shotType === 'BANK' ? 20 + crypto.randomInt(10, 30) : 15 + crypto.randomInt(8, 22);
+        arcade.data.ballsLeft = Math.max(0, (arcade.data.ballsLeft ?? 15) - 1);
+        if (arcade.data.ballsLeft <= 2) arcade.data.eightBallUnlocked = true;
+        player.score += pts;
+        arcade.lastAction =
+          shotType === 'BANK'
+            ? `${player.username} nailed a bank shot off the cushion (+${pts} pts)!`
+            : `${player.username} pocketed a clean shot (+${pts} pts)!`;
+        arcade.data.lastShot = {
+          seq: Number(arcade.data.lastShot?.seq || 0) + 1,
+          uid: player.uid,
+          angle,
+          power,
+          spinX,
+          spinY,
+          shotType,
+        };
+        advanceArcadeTurnOrFinish(room, arcade);
+        room.syncSeq = (room.syncSeq || 1) + 1;
+        room.updatedAt = now;
+        return room;
+      }
+
+      // Full 16-ball deterministic 8-ball physics simulation (no artificial round cap)
+      arcade.maxRounds = Math.max(arcade.maxRounds, 999);
       const shotType = String(action.shotType || 'CLEAN');
-      const angle = Number.isFinite(Number(action.angle)) ? Number(action.angle) : 0;
-      const power = Math.max(20, Math.min(100, Number(action.power) || 72));
+      const angle = Number(action.angle);
+      const power = Math.max(20, Math.min(100, Number(action.power)));
       const spinX = Number.isFinite(Number(action.spinX))
         ? Math.max(-1, Math.min(1, Number(action.spinX)))
         : 0;
       const spinY = Number.isFinite(Number(action.spinY))
         ? Math.max(-1, Math.min(1, Number(action.spinY)))
         : 0;
-      const pts = shotType === 'BANK' ? 20 + crypto.randomInt(10, 30) : 15 + crypto.randomInt(8, 22);
-      arcade.data.ballsLeft = Math.max(0, (arcade.data.ballsLeft || 7) - 1);
-      if (arcade.data.ballsLeft <= 2) arcade.data.eightBallUnlocked = true;
-      player.score += pts;
-      arcade.lastAction =
-        shotType === 'BANK'
-          ? `${player.username} nailed a bank shot off the cushion (+${pts} pts)!`
-          : `${player.username} pocketed a clean shot (+${pts} pts)!`;
+
+      const shotsBefore = Number(arcade.data.shotsTaken || 0);
+      const isBreakShot = shotsBefore === 0;
+      const groupsByUid = arcade.data.groupsByUid as Record<string, 'SOLIDS' | 'STRIPES' | null>;
+      const myGroupBefore = groupsByUid[player.uid] || null;
+      const ownRemainingBefore = myGroupBefore
+        ? balls.filter(
+            (b) =>
+              !b.pocketed &&
+              (myGroupBefore === 'SOLIDS' ? b.num >= 1 && b.num <= 7 : b.num >= 9 && b.num <= 15)
+          ).length
+        : 7;
+
+      const sim = simulatePoolPhysicsShot(balls, angle, power, spinX, spinY);
+      arcade.data.balls = sim.balls;
+      arcade.data.shotsTaken = shotsBefore + 1;
+      arcade.data.ballInHandUid = null;
+      arcade.data.foulReason = null;
+
+      const solidsLeft = sim.balls.filter((b) => !b.pocketed && b.num >= 1 && b.num <= 7).length;
+      const stripesLeft = sim.balls.filter((b) => !b.pocketed && b.num >= 9 && b.num <= 15).length;
+      const eightBallAlive = sim.balls.some((b) => b.num === 8 && !b.pocketed);
+      arcade.data.solidsLeft = solidsLeft;
+      arcade.data.stripesLeft = stripesLeft;
+      arcade.data.ballsLeft = solidsLeft + stripesLeft + (eightBallAlive ? 1 : 0);
+
       arcade.data.lastShot = {
         seq: Number(arcade.data.lastShot?.seq || 0) + 1,
         uid: player.uid,
@@ -2246,8 +3450,112 @@ function executeSingleGameAction(
         spinX,
         spinY,
         shotType,
+        pocketedNums: sim.pocketedNums,
+        scratched: sim.scratched,
+        resultBalls: sim.balls,
       };
-      advanceArcadeTurnOrFinish(room, arcade);
+
+      const opponent = room.players.find((p) => p.uid !== player.uid) || player;
+      const pottedObjectNums = sim.pocketedNums.filter((n) => n >= 1 && n <= 15);
+      const potted8 = sim.pocketedNums.includes(8);
+
+      // 1. Check 8-ball pocketed (legal win vs early/scratch foul loss)
+      if (potted8) {
+        const legalEight = !sim.scratched && myGroupBefore !== null && ownRemainingBefore === 0;
+        if (legalEight) {
+          player.score += 120;
+          arcade.data.eightBallUnlocked = true;
+          arcade.phase = 'FINISHED';
+          arcade.winnerUid = player.uid;
+          arcade.lastAction = `${player.username} sank the 8-ball cleanly to WIN the rack! (+120 pts)`;
+          payoutWinner(room, player.uid);
+        } else {
+          opponent.score += 100;
+          arcade.phase = 'FINISHED';
+          arcade.winnerUid = opponent.uid;
+          arcade.lastAction = sim.scratched
+            ? `${player.username} scratched while sinking the 8-ball — ${opponent.username} wins!`
+            : `${player.username} sank the 8-ball early — ${opponent.username} wins!`;
+          payoutWinner(room, opponent.uid);
+        }
+        room.syncSeq = (room.syncSeq || 1) + 1;
+        room.updatedAt = now;
+        return room;
+      }
+
+      // 2. Check fouls (scratch, no ball contacted, legal break cushion rule, wrong group hit)
+      let foulReason: string | null = null;
+      if (sim.scratched) {
+        foulReason = 'Cue ball scratch — opponent gets Ball in Hand!';
+      } else if (sim.firstHitNum === null) {
+        foulReason = 'Cue missed all balls — opponent gets Ball in Hand!';
+      } else if (isBreakShot && pottedObjectNums.length === 0 && sim.cushionsHitCount < 4) {
+        foulReason = 'Illegal break (<4 rail hits & no ball potted) — Ball in Hand!';
+      } else if (!isBreakShot && myGroupBefore !== null && ownRemainingBefore > 0) {
+        const hitOwn =
+          myGroupBefore === 'SOLIDS'
+            ? sim.firstHitNum >= 1 && sim.firstHitNum <= 7
+            : sim.firstHitNum >= 9 && sim.firstHitNum <= 15;
+        if (!hitOwn) {
+          foulReason = `Wrong ball hit first (#${sim.firstHitNum}) — Ball in Hand to ${opponent.username}!`;
+        }
+      }
+
+      // 3. Assign Solids / Stripes after break on first legal colored ball pot
+      let assignedGroup = myGroupBefore;
+      if (!isBreakShot && !foulReason && assignedGroup === null) {
+        const firstColored = pottedObjectNums.find((n) => n !== 8);
+        if (firstColored !== undefined) {
+          assignedGroup = firstColored <= 7 ? 'SOLIDS' : 'STRIPES';
+          const oppGroup = assignedGroup === 'SOLIDS' ? 'STRIPES' : 'SOLIDS';
+          groupsByUid[player.uid] = assignedGroup;
+          for (const pl of room.players) {
+            if (pl.uid !== player.uid) groupsByUid[pl.uid] = oppGroup;
+          }
+        }
+      }
+
+      const myOwnLeftAfter = assignedGroup
+        ? assignedGroup === 'SOLIDS'
+          ? solidsLeft
+          : stripesLeft
+        : Math.min(solidsLeft, stripesLeft);
+      arcade.data.eightBallUnlocked = assignedGroup !== null && myOwnLeftAfter === 0;
+
+      const pottedOwnBalls = pottedObjectNums.filter((n) => {
+        if (n === 8) return false;
+        if (!assignedGroup) return true;
+        return assignedGroup === 'SOLIDS' ? n <= 7 : n >= 9;
+      });
+
+      if (foulReason) {
+        arcade.data.foulReason = foulReason;
+        if (room.players.length > 1) {
+          arcade.data.ballInHandUid = opponent.uid;
+        }
+        arcade.lastAction = `${player.username}: ${foulReason}`;
+        advanceArcadeTurnOrFinish(room, arcade);
+      } else if (pottedOwnBalls.length > 0) {
+        const bonus = shotType === 'BANK' ? 10 : 0;
+        const pts = pottedOwnBalls.length * 25 + bonus;
+        player.score += pts;
+        arcade.lastAction = `${player.username} potted #${pottedOwnBalls.join(', #')} (+${pts} pts) — Shoot again!`;
+        if (room.players.length <= 1) {
+          advanceArcadeTurnOrFinish(room, arcade);
+        }
+      } else if (pottedObjectNums.length > 0) {
+        player.score += 10;
+        arcade.lastAction = `${player.username} sank opponent ball #${pottedObjectNums.join(', #')} — turn passes.`;
+        advanceArcadeTurnOrFinish(room, arcade);
+      } else {
+        player.score += 5;
+        arcade.lastAction = isBreakShot
+          ? `${player.username} broke the 16-ball rack! (+5 pts)`
+          : `${player.username} played a safety shot (+5 pts).`;
+        advanceArcadeTurnOrFinish(room, arcade);
+      }
+
+      room.syncSeq = (room.syncSeq || 1) + 1;
       room.updatedAt = now;
       return room;
     }
@@ -2281,29 +3589,92 @@ function executeSingleGameAction(
             ? `${player.username} executed a tactical capture${coordNote} (+${pts} pts)!`
             : `${player.username} seized center control${coordNote} (+${pts} pts).`;
       advanceArcadeTurnOrFinish(room, arcade);
-      room.updatedAt = now;
+      bumpRoomSync(room, now);
       return room;
     }
 
     if (room.gameId === 'lucky_fishing') {
-      const depth = String(action.depth || 'REEF');
-      const catches =
-        depth === 'DEEP_GOLD'
-          ? [
-              { name: 'Golden Koi King', pts: 65 },
-              { name: 'Crystal Marlin', pts: 50 },
-              { name: 'Coral Snapper', pts: 25 },
-            ]
-          : [
-              { name: 'Neon Clownfish', pts: 30 },
-              { name: 'Sapphire Tang', pts: 40 },
-              { name: 'Pearl Puffer', pts: 35 },
-            ];
-      const caught = catches[crypto.randomInt(0, catches.length)];
-      player.score += caught.pts;
-      arcade.data.lastCatch = `${caught.name} (+${caught.pts} pts)`;
-      arcade.lastAction = `${player.username} reeled in a ${caught.name} (+${caught.pts} pts)!`;
+      const requestedLoc = String(action.locationId || arcade.data.locationId || room.settings?.fishingLocationId || 'coral_lagoon');
+      const locSpec = FISHING_LOCATION_CATALOG.find((l) => l.id === requestedLoc) || FISHING_LOCATION_CATALOG[0];
+      const requestedRod = String(action.rodId || arcade.data.rodId || room.settings?.fishingRodId || 'bamboo');
+      const rodSpec = FISHING_ROD_CATALOG.find((r) => r.id === requestedRod) || FISHING_ROD_CATALOG[0];
+      const timingRaw = Number(action.timingAccuracy);
+      const timingAccuracy = Number.isFinite(timingRaw) ? Math.max(0, Math.min(1, timingRaw)) : 0.72;
+      const isPerfect = timingAccuracy >= 0.85;
+
+      // Rarity roll using published base odds + small transparent location/rod bonus
+      const rareShift = locSpec.rareBonusPct + rodSpec.sweetSpotBonusPct + (isPerfect ? 6 : 0);
+      const roll = crypto.randomInt(0, 100);
+      let targetRarity: 'COMMON' | 'UNCOMMON' | 'RARE' | 'EPIC' | 'MYTHIC' = 'COMMON';
+      if (roll < Math.min(4, 1 + Math.floor(rareShift * 0.1))) targetRarity = 'MYTHIC';
+      else if (roll < Math.min(12, 5 + Math.floor(rareShift * 0.25))) targetRarity = 'EPIC';
+      else if (roll < Math.min(28, 17 + Math.floor(rareShift * 0.4))) targetRarity = 'RARE';
+      else if (roll < Math.min(54, 42 + Math.floor(rareShift * 0.5))) targetRarity = 'UNCOMMON';
+
+      const locPool = FISHING_SPECIES_CATALOG.filter((s) => s.locations.includes(locSpec.id));
+      const rarityPool = locPool.filter((s) => s.rarity === targetRarity);
+      const pool = rarityPool.length > 0 ? rarityPool : locPool.length > 0 ? locPool : FISHING_SPECIES_CATALOG;
+      const species = pool[crypto.randomInt(0, pool.length)];
+
+      const weightRatio = 0.2 + timingAccuracy * 0.6 + Math.random() * 0.2;
+      const weightKg = Math.round((species.weightKgMin + (species.weightKgMax - species.weightKgMin) * weightRatio) * 10) / 10;
+      const timingBonus = isPerfect ? 1.25 : 0.85 + timingAccuracy * 0.35;
+      const pts = Math.max(10, Math.round(species.basePoints * rodSpec.pointsMultiplier * timingBonus));
+
+      // Update player's personal Fish Encyclopedia record
+      const prof = getOrCreateUserGameProfile(player.uid);
+      if (!prof.fishingRecords) prof.fishingRecords = {};
+      const prevRec = prof.fishingRecords[species.id];
+      const isNewRecord = !prevRec || weightKg > prevRec.maxWeightKg;
+      prof.fishingRecords[species.id] = {
+        caughtCount: (prevRec?.caughtCount || 0) + 1,
+        maxWeightKg: Math.max(prevRec?.maxWeightKg || 0, weightKg),
+        name: species.name,
+        rarity: species.rarity,
+      };
+      persistStore();
+
+      player.score += pts;
+      arcade.data.locationId = locSpec.id;
+      arcade.data.rodId = rodSpec.id;
+      arcade.data.lastCatch = `${species.name} · ${weightKg} kg (${species.rarity}) +${pts} pts`;
+      const castDepth =
+        typeof action.depth === 'string' && action.depth.trim()
+          ? action.depth.trim()
+          : species.rarity === 'MYTHIC' || species.rarity === 'EPIC'
+            ? 'DEEP_GOLD'
+            : 'REEF';
+      arcade.data.lastCast = {
+        seq: Number(arcade.data.lastCast?.seq || 0) + 1,
+        uid: player.uid,
+        depth: castDepth,
+        locationId: locSpec.id,
+        rodId: rodSpec.id,
+        speciesId: species.id,
+        catchName: species.name,
+        rarity: species.rarity,
+        weightKg,
+        isPerfect,
+        isNewRecord,
+        pts,
+        color: species.color,
+      };
+      if (!Array.isArray(arcade.data.catchesLog)) arcade.data.catchesLog = [];
+      arcade.data.catchesLog.unshift({
+        uid: player.uid,
+        username: player.username,
+        speciesId: species.id,
+        name: species.name,
+        rarity: species.rarity,
+        weightKg,
+        pts,
+        color: species.color,
+      });
+      if (arcade.data.catchesLog.length > 16) arcade.data.catchesLog.length = 16;
+
+      arcade.lastAction = `${player.username} landed a ${weightKg} kg ${species.rarity} ${species.name}${isPerfect ? ' · PERFECT REEL' : ''}${isNewRecord ? ' · PB!' : ''} (+${pts} pts)!`;
       advanceArcadeTurnOrFinish(room, arcade);
+      room.syncSeq = (room.syncSeq || 1) + 1;
       room.updatedAt = now;
       return room;
     }
@@ -2325,7 +3696,7 @@ function executeSingleGameAction(
             ? `${player.username} ignited Nitro Boost (+${pts} pts)!`
             : `${player.username} nailed a turbo Apex Drift (+${pts} pts)!`;
       advanceArcadeTurnOrFinish(room, arcade);
-      room.updatedAt = now;
+      bumpRoomSync(room, now);
       return room;
     }
   }
@@ -2418,41 +3789,87 @@ export function tickActiveLudoRooms(): { updatedRoomIds: string[]; finishedWinne
       continue;
     }
 
-    if (room.status !== 'PLAYING' || room.gameId !== 'ludo_royale' || !room.ludo) continue;
-    const ludo = room.ludo;
-    if (ludo.phase === 'FINISHED') continue;
+    if (room.status !== 'PLAYING' || room.isPaused) continue;
 
+    const ruleForRoom = getResolvedGameRule(room.gameId, getStore().gameConfig);
+    const effectiveForfeitMs = ruleForRoom.offlineForfeitSec * 1000;
     let changed = false;
 
-    // 1. Check 30-second offline forfeit for disconnected human players
+    // 1. Offline forfeit check across ALL 8 games
     for (const p of room.players) {
       if (p.isBot || p.forfeited || !p.isOffline || !p.offlineSinceMs) continue;
-      if (nowMs - p.offlineSinceMs >= forfeitMs) {
+      if (nowMs - p.offlineSinceMs >= effectiveForfeitMs) {
         p.forfeited = true;
         changed = true;
-        ludo.lastAction = `${p.username} forfeited after ${LUDO_RULES_CONFIG.offlineForfeitSec}s offline.`;
+        if (room.ludo) {
+          room.ludo.lastAction = `${p.username} forfeited after ${ruleForRoom.offlineForfeitSec}s offline.`;
+        }
         const activeRemaining = room.players.filter((pl) => !pl.forfeited);
         if (activeRemaining.length === 1) {
           const winner = activeRemaining[0];
-          ludo.phase = 'FINISHED';
-          ludo.winnerUid = winner.uid;
-          ludo.movableTokenIndices = [];
-          ludo.lastAction = `${winner.username} wins by forfeit!`;
+          if (room.ludo) {
+            room.ludo.phase = 'FINISHED';
+            room.ludo.winnerUid = winner.uid;
+            room.ludo.movableTokenIndices = [];
+            room.ludo.lastAction = `${winner.username} wins by forfeit!`;
+          }
+          if (room.chess) {
+            room.chess.status = 'TIMEOUT';
+            room.chess.winnerColor = room.chess.whiteUid === winner.uid ? 'w' : 'b';
+            room.chess.endReason = `${p.username} disconnected & forfeited`;
+            room.chess.legalMoves = {};
+          }
           payoutWinner(room, winner.uid, { singleWinnerOnly: true });
           finishedWinnerUids.push(winner.uid);
           break;
-        } else if (room.players[ludo.turnIndex]?.uid === p.uid) {
-          ludo.phase = 'ROLL';
-          ludo.movableTokenIndices = [];
-          ludo.consecutiveSixes = 0;
-          ludo.turnIndex = getNextActiveLudoTurnIndex(room, ludo.turnIndex);
-          ludo.turnStartedAtMs = nowMs;
+        } else if (room.ludo && room.players[room.ludo.turnIndex]?.uid === p.uid) {
+          room.ludo.phase = 'ROLL';
+          room.ludo.movableTokenIndices = [];
+          room.ludo.consecutiveSixes = 0;
+          room.ludo.turnIndex = getNextActiveLudoTurnIndex(room, room.ludo.turnIndex);
+          room.ludo.turnStartedAtMs = nowMs;
+        } else if (room.carrom && room.players[room.carrom.turnIndex]?.uid === p.uid) {
+          room.carrom.turnIndex = (room.carrom.turnIndex + 1) % room.players.length;
+          room.carrom.strikerBaseline = getCarromBaselineForPlayer(room.carrom.turnIndex, room.players.length);
+        } else if (room.arcade && room.players[room.arcade.turnIndex]?.uid === p.uid) {
+          room.arcade.turnIndex = (room.arcade.turnIndex + 1) % room.players.length;
         }
       }
     }
 
-    // 2. Check 15-second turn auto-play (rolls if in ROLL, picks first movable token if in MOVE)
-    if ((room.status as GameRoomStatus) === 'PLAYING' && (ludo.phase as LudoGameState['phase']) !== 'FINISHED') {
+    if ((room.status as GameRoomStatus) !== 'PLAYING') {
+      if (changed) updatedRoomIds.push(room.id);
+      continue;
+    }
+
+    // 2. Chess Duel live clock expiration check
+    if (room.gameId === 'chess_duel' && room.chess && room.chess.status === 'ACTIVE') {
+      const { timedOutColor } = syncChessClockTick(room.chess, nowMs);
+      if (timedOutColor) {
+        const winUid = timedOutColor === 'w' ? room.chess.blackUid : room.chess.whiteUid;
+        payoutWinner(room, winUid, { singleWinnerOnly: true });
+        finishedWinnerUids.push(winUid);
+        updatedRoomIds.push(room.id);
+        continue;
+      }
+    }
+
+    // 3. Quiz Battle automatic reveal when round timer expires
+    if (room.gameId === 'quiz_battle' && room.quiz && room.quiz.phase === 'QUESTION') {
+      const elapsed = nowMs - (room.quiz.roundStartedAtMs || nowMs);
+      if (elapsed >= room.quiz.roundDurationMs) {
+        const q = room.quiz.questions[room.quiz.currentRound];
+        room.quiz.phase = 'REVEAL';
+        room.quiz.lastSummary = q
+          ? `Time up! Correct answer: ${q.options[q.correctIndex]}.`
+          : 'Time up!';
+        changed = true;
+      }
+    }
+
+    // 4. Ludo Royale 15-second turn auto-play
+    if (room.gameId === 'ludo_royale' && room.ludo && room.ludo.phase !== 'FINISHED') {
+      const ludo = room.ludo;
       const turnDuration = ludo.turnDurationMs || LUDO_RULES_CONFIG.turnTimeoutSec * 1000;
       const elapsed = nowMs - (ludo.turnStartedAtMs || nowMs);
       if (elapsed >= turnDuration) {
@@ -2462,7 +3879,6 @@ export function tickActiveLudoRooms(): { updatedRoomIds: string[]; finishedWinne
             const currentPhase: LudoGameState['phase'] = ludo.phase;
             if (currentPhase === 'ROLL') {
               executeSingleGameAction(room, activePlayer.uid, { type: 'ROLL', autoPlayed: true });
-              // If the auto-roll opened a MOVE phase, immediately auto-move the first movable token
               const postRollPhase = ludo.phase as LudoGameState['phase'];
               const postRollStatus = room.status as GameRoomStatus;
               if (
@@ -2484,7 +3900,6 @@ export function tickActiveLudoRooms(): { updatedRoomIds: string[]; finishedWinne
                 autoPlayed: true,
               });
             }
-            runPracticeBotTurnsIfNeeded(room);
             changed = true;
             const postTickStatus = room.status as GameRoomStatus;
             if (postTickStatus === 'FINISHED' && room.winnerUid) {
@@ -2498,7 +3913,7 @@ export function tickActiveLudoRooms(): { updatedRoomIds: string[]; finishedWinne
     }
 
     if (changed) {
-      room.updatedAt = new Date(nowMs).toISOString();
+      bumpRoomSync(room, new Date(nowMs).toISOString());
       updatedRoomIds.push(room.id);
     }
   }
@@ -2626,7 +4041,7 @@ export function processKartRaceTelemetry(
   finishedNow: boolean;
   walletUpdateUids: string[];
 } {
-  if (room.gameId !== 'kart_smash' || room.status !== 'PLAYING' || !room.kartRace) {
+  if (room.gameId !== 'kart_smash' || room.status !== 'PLAYING' || room.isPaused || !room.kartRace) {
     return { accepted: false, finishedNow: false, walletUpdateUids: [] };
   }
   const kr = room.kartRace;
@@ -2659,12 +4074,21 @@ export function processKartRaceTelemetry(
     return { accepted: false, finishedNow: false, walletUpdateUids: [] };
   }
 
-  // Anti-teleport velocity guard (max physical speed with Royal Emperor + Nitro + latency headroom)
+  // Anti-teleport velocity guard (log suspicious speed spikes for admin review)
   const dtSec = Math.max(0.03, Math.min(1.0, (nowMs - racer.lastUpdateMs) / 1000));
   const distMoved = Math.hypot(nextX - racer.x, nextZ - racer.z);
-  const maxAllowedDist = 115 * dtSec + 8;
+  const maxAllowedDist = (nowMs < racer.turboUntilMs ? 140 : 115) * dtSec + 8;
   if (distMoved > maxAllowedDist) {
-    // Reject obvious teleport spike without disconnecting player
+    recordGameSuspiciousActivity({
+      uid: actorUid,
+      username: racer.username,
+      gameId: 'kart_smash',
+      roomId: room.id,
+      roomCode: room.roomCode,
+      reason: 'SPEED_TELEPORT_SPIKE',
+      severity: distMoved > maxAllowedDist * 2 ? 'HIGH' : 'MEDIUM',
+      details: `Moved ${distMoved.toFixed(1)}m in ${dtSec.toFixed(2)}s (max ${maxAllowedDist.toFixed(1)}m)`,
+    });
     racer.lastUpdateMs = nowMs;
     return { accepted: false, finishedNow: false, walletUpdateUids: [] };
   }
@@ -2682,11 +4106,26 @@ export function processKartRaceTelemetry(
   }
 
   racer.yaw = nextYaw;
-  racer.speed = Math.max(-25, Math.min(105, nextSpeed));
+  const speedCap = nowMs < racer.slowedUntilMs ? 44 : nowMs < racer.turboUntilMs ? 118 : 105;
+  racer.speed = Math.max(-25, Math.min(speedCap, nextSpeed));
   racer.steer = Math.max(-1, Math.min(1, Number(packet.steer) || 0));
   racer.drifting = Boolean(packet.drifting);
-  racer.nitroActive = Boolean(packet.nitroActive);
+  racer.nitroActive = Boolean(packet.nitroActive) || nowMs < racer.turboUntilMs;
   racer.lastUpdateMs = nowMs;
+
+  // Mystery Item Box pickup check
+  if (Array.isArray(kr.itemBoxes) && !racer.heldItem) {
+    const powerupPool: KartPowerupType[] = ['TURBO', 'SHIELD', 'SHOCKWAVE'];
+    for (const box of kr.itemBoxes) {
+      if (!box.active) continue;
+      if (Math.hypot(racer.x - box.x, racer.z - box.z) <= 5.8) {
+        box.active = false;
+        box.respawnAtMs = nowMs + 9000;
+        racer.heldItem = powerupPool[crypto.randomInt(0, powerupPool.length)];
+        break;
+      }
+    }
+  }
 
   validateAndAdvanceKartCheckpoints(racer, kr, nowMs);
   kr.liveOrder = sortKartLiveOrder(kr);
@@ -2705,19 +4144,62 @@ export function processKartRaceTelemetry(
   return { accepted: true, finishedNow, walletUpdateUids };
 }
 
+export function useKartRaceItem(
+  room: GameRoomRecord,
+  actorUid: string
+): { usedItem: KartPowerupType } {
+  if (room.gameId !== 'kart_smash' || room.status !== 'PLAYING' || !room.kartRace) {
+    throw new Error('Kart Smash race is not active.');
+  }
+  const kr = room.kartRace;
+  const racer = kr.racers[actorUid];
+  if (!racer || !racer.heldItem) {
+    throw new Error('You are not holding a power-up item.');
+  }
+  const item = racer.heldItem;
+  const spec = KART_POWERUP_CATALOG[item];
+  const nowMs = Date.now();
+  racer.heldItem = null;
+  racer.itemsUsed += 1;
+
+  if (item === 'TURBO') {
+    racer.turboUntilMs = nowMs + spec.durationMs;
+    racer.nitroActive = true;
+  } else if (item === 'SHIELD') {
+    racer.shieldUntilMs = nowMs + spec.durationMs;
+  } else if (item === 'SHOCKWAVE') {
+    for (const opp of Object.values(kr.racers)) {
+      if (opp.uid === actorUid || opp.finishRank !== null) continue;
+      if (nowMs < opp.shieldUntilMs) continue;
+      if (Math.hypot(opp.x - racer.x, opp.z - racer.z) <= 55) {
+        opp.slowedUntilMs = nowMs + spec.durationMs;
+      }
+    }
+  }
+
+  kr.lastItemEvent = {
+    seq: (kr.lastItemEvent?.seq || 0) + 1,
+    uid: actorUid,
+    username: racer.username,
+    item,
+    atMs: nowMs,
+  };
+  return { usedItem: item };
+}
+
 /**
- * 15 Hz server tick for active Kart Smash races:
- * - Transitions COUNTDOWN -> RACING
- * - Drives Practice bots smoothly along the closed circuit spline in FREE mode
- * - Checks finish grace timer and returns lightweight snapshots for broadcast
+ * 15 Hz server tick for active Kart Smash races (real registered racers only — zero bots).
  */
 export function tickActiveKartRaces(): {
   snapshots: {
     roomId: string;
+    trackId: string;
     phase: KartRaceRoomState['phase'];
     countdownEndsAtMs: number;
     liveOrder: string[];
     finishOrder: string[];
+    itemBoxes: KartItemBoxState[];
+    lastItemEvent: KartRaceRoomState['lastItemEvent'];
     racers: {
       uid: string;
       x: number;
@@ -2727,6 +4209,10 @@ export function tickActiveKartRaces(): {
       steer: number;
       drifting: boolean;
       nitroActive: boolean;
+      heldItem: KartPowerupType | null;
+      turboActive: boolean;
+      shieldActive: boolean;
+      slowedActive: boolean;
       lap: number;
       nextCheckpoint: number;
       totalProgress: number;
@@ -2740,10 +4226,13 @@ export function tickActiveKartRaces(): {
   const nowMs = Date.now();
   const snapshots: {
     roomId: string;
+    trackId: string;
     phase: KartRaceRoomState['phase'];
     countdownEndsAtMs: number;
     liveOrder: string[];
     finishOrder: string[];
+    itemBoxes: KartItemBoxState[];
+    lastItemEvent: KartRaceRoomState['lastItemEvent'];
     racers: {
       uid: string;
       x: number;
@@ -2753,6 +4242,10 @@ export function tickActiveKartRaces(): {
       steer: number;
       drifting: boolean;
       nitroActive: boolean;
+      heldItem: KartPowerupType | null;
+      turboActive: boolean;
+      shieldActive: boolean;
+      slowedActive: boolean;
       lap: number;
       nextCheckpoint: number;
       totalProgress: number;
@@ -2764,7 +4257,7 @@ export function tickActiveKartRaces(): {
   const walletUpdateUids: string[] = [];
 
   for (const room of liveGameRooms.values()) {
-    if (room.gameId !== 'kart_smash' || room.status !== 'PLAYING' || !room.kartRace) {
+    if (room.gameId !== 'kart_smash' || room.status !== 'PLAYING' || room.isPaused || !room.kartRace) {
       continue;
     }
     const kr = room.kartRace;
@@ -2773,30 +4266,13 @@ export function tickActiveKartRaces(): {
     }
 
     if (kr.phase === 'RACING') {
-      // Advance Practice bots smoothly along the closed circuit (FREE mode only)
-      for (const racer of Object.values(kr.racers)) {
-        if (!racer.isBot || racer.finishRank !== null) continue;
-        const dtSec = Math.max(0.02, Math.min(0.25, (nowMs - racer.lastUpdateMs) / 1000));
-        const carSpec = getKartCarSpec(racer.carId);
-        const targetSpeed = 52 * carSpec.topSpeedMul * (racer.botPaceMul ?? 0.9);
-        racer.speed += (targetSpeed - racer.speed) * Math.min(1, dtSec * 2.2);
-
-        const nextT = (racer.trackT + (racer.speed * dtSec) / KART_TRACK_LENGTH_METERS) % 1;
-        const pose = getInterpolatedTrackPose(nextT);
-        const laneWave = Math.sin(nowMs * 0.0007 + racer.slotIndex * 2.1) * 1.4;
-        const laneOffset = (racer.botLaneBias ?? 0) + laneWave;
-
-        racer.x = pose.x + pose.rx * laneOffset;
-        racer.z = pose.z + pose.rz * laneOffset;
-        racer.yaw = pose.yaw;
-        racer.steer = Math.cos(nowMs * 0.001 + racer.slotIndex) * 0.25;
-        racer.drifting = false;
-        racer.nitroActive = (Math.floor(nowMs / 5000 + racer.slotIndex) % 4) === 0;
-        racer.lastUpdateMs = nowMs;
-
-        validateAndAdvanceKartCheckpoints(racer, kr, nowMs);
+      // Respawn collected item boxes after 9 seconds
+      for (const box of kr.itemBoxes || []) {
+        if (!box.active && box.respawnAtMs > 0 && nowMs >= box.respawnAtMs) {
+          box.active = true;
+          box.respawnAtMs = 0;
+        }
       }
-
       kr.liveOrder = sortKartLiveOrder(kr);
       const finishedNow = finalizeKartRaceIfReady(room, nowMs);
       if (finishedNow) {
@@ -2812,10 +4288,13 @@ export function tickActiveKartRaces(): {
 
     snapshots.push({
       roomId: room.id,
+      trackId: kr.trackId || 'golden_circuit',
       phase: kr.phase,
       countdownEndsAtMs: kr.countdownEndsAtMs,
       liveOrder: kr.liveOrder,
       finishOrder: kr.finishOrder,
+      itemBoxes: kr.itemBoxes || [],
+      lastItemEvent: kr.lastItemEvent || null,
       racers: Object.values(kr.racers).map((r) => ({
         uid: r.uid,
         x: Math.round(r.x * 100) / 100,
@@ -2824,7 +4303,11 @@ export function tickActiveKartRaces(): {
         speed: Math.round(r.speed * 10) / 10,
         steer: Math.round(r.steer * 100) / 100,
         drifting: r.drifting,
-        nitroActive: r.nitroActive,
+        nitroActive: r.nitroActive || nowMs < r.turboUntilMs,
+        heldItem: r.heldItem || null,
+        turboActive: nowMs < r.turboUntilMs,
+        shieldActive: nowMs < r.shieldUntilMs,
+        slowedActive: nowMs < r.slowedUntilMs,
         lap: r.lap,
         nextCheckpoint: r.nextCheckpoint,
         totalProgress: Math.round(r.totalProgress * 10000) / 10000,
@@ -2855,7 +4338,7 @@ export function processSpaceTraitorMovePacket(
   uid: string,
   pkt: SpaceMovePacket
 ): void {
-  if (room.gameId !== 'space_traitor' || room.status !== 'PLAYING' || !room.spaceTraitor) {
+  if (room.gameId !== 'space_traitor' || room.status !== 'PLAYING' || room.isPaused || !room.spaceTraitor) {
     return;
   }
   processSpaceTraitorMove(room.spaceTraitor, uid, pkt);
@@ -2871,7 +4354,7 @@ export function tickActiveSpaceTraitorRooms(): {
   const walletUpdateUids: string[] = [];
 
   for (const room of liveGameRooms.values()) {
-    if (room.gameId !== 'space_traitor' || room.status !== 'PLAYING' || !room.spaceTraitor) {
+    if (room.gameId !== 'space_traitor' || room.status !== 'PLAYING' || room.isPaused || !room.spaceTraitor) {
       continue;
     }
     const scoreMap = new Map<string, number>();

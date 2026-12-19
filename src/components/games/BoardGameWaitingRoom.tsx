@@ -1,22 +1,34 @@
 import React, { useMemo, useState } from 'react';
 import {
-  Bot,
+  ArrowLeftRight,
   Check,
   Copy,
   Crown,
   Lock,
   LogOut,
   MessageSquare,
+  Mic,
+  MicOff,
   Play,
   Send,
+  Settings,
   Smile,
   Sparkles,
   Trophy,
+  Unlock,
+  UserMinus,
   UserPlus,
   Users,
 } from 'lucide-react';
 import {
+  BOARD_THEME_CATALOG,
+  CHESS_TIME_CONTROLS,
+  FISHING_LOCATION_CATALOG,
+  FISHING_ROD_CATALOG,
   GAME_QUICK_CHAT_PRESETS,
+  KART_TRACK_CATALOG,
+  QUIZ_CATEGORIES,
+  QUIZ_DIFFICULTIES,
   calculateGamePrizePool,
   getPlayTogetherGame,
   type PlayTogetherGameId,
@@ -37,6 +49,7 @@ export interface BoardWaitingPlayer {
   frameId: string;
   vipLevel: number;
   level?: number;
+  elo?: number;
   isReady: boolean;
   isHost: boolean;
   isBot?: boolean;
@@ -61,6 +74,20 @@ export interface BoardWaitingEmote {
   createdAt: number;
 }
 
+export interface RoomSettingsShape {
+  chessTimeControl?: string;
+  boardTheme?: string;
+  ludoExitRule?: 'SIX_ONLY' | 'ONE_OR_SIX';
+  ludoFastCaptureBonus?: boolean;
+  quizCategory?: string;
+  quizDifficulty?: string;
+  quizDailyChallenge?: boolean;
+  kartTrackId?: string;
+  kartLaps?: number;
+  fishingLocationId?: string;
+  fishingRodId?: string;
+}
+
 interface BoardGameWaitingRoomProps {
   gameId: PlayTogetherGameId;
   roomTitle: string;
@@ -70,7 +97,9 @@ interface BoardGameWaitingRoomProps {
   prizePoolCoins: number;
   minPlayers: number;
   maxPlayers: number;
-  isPractice?: boolean;
+  isLocked?: boolean;
+  voiceEnabled?: boolean;
+  settings?: RoomSettingsShape;
   hasPassword: boolean;
   players: BoardWaitingPlayer[];
   myUid: string;
@@ -85,9 +114,13 @@ interface BoardGameWaitingRoomProps {
   onInvite: () => void;
   onToggleReady: () => void;
   onStartMatch: () => void;
-  onFillPracticeBots?: () => void;
   onCancelRoom: () => void;
   onLeaveRoom: () => void;
+  onKickPlayer?: (targetUid: string) => void;
+  onTransferHost?: (targetUid: string) => void;
+  onToggleLock?: () => void;
+  onToggleVoice?: () => void;
+  onUpdateSettings?: (patch: RoomSettingsShape) => void;
   onSendChat: (text: string) => void;
   onSendEmote: (emoteId: string) => void;
   onOpenUserProfile?: (uid: string) => void;
@@ -108,7 +141,9 @@ export function BoardGameWaitingRoom({
   prizePoolCoins,
   minPlayers,
   maxPlayers,
-  isPractice,
+  isLocked = false,
+  voiceEnabled = true,
+  settings = {},
   hasPassword,
   players,
   myUid,
@@ -123,9 +158,13 @@ export function BoardGameWaitingRoom({
   onInvite,
   onToggleReady,
   onStartMatch,
-  onFillPracticeBots,
   onCancelRoom,
   onLeaveRoom,
+  onKickPlayer,
+  onTransferHost,
+  onToggleLock,
+  onToggleVoice,
+  onUpdateSettings,
   onSendChat,
   onSendEmote,
   onOpenUserProfile,
@@ -133,6 +172,7 @@ export function BoardGameWaitingRoom({
   const spec = getPlayTogetherGame(gameId);
   const [chatText, setChatText] = useState('');
   const [showEmotes, setShowEmotes] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
 
   const requiredPlayers = Math.max(2, minPlayers || spec?.minPlayers || 2);
   const missingPlayers = Math.max(0, requiredPlayers - players.length);
@@ -201,9 +241,16 @@ export function BoardGameWaitingRoom({
                   <span>Private</span>
                 </span>
               )}
-              {isPractice && (
-                <span className="px-2 py-0.5 rounded-md bg-sky-500/20 border border-sky-400/40 text-[10px] font-bold text-sky-200">
-                  Practice
+              {isLocked && (
+                <span className="px-2 py-0.5 rounded-md bg-rose-500/20 border border-rose-400/40 text-[10px] font-bold text-rose-200 inline-flex items-center gap-1">
+                  <Lock className="w-3 h-3 shrink-0" />
+                  <span>Locked</span>
+                </span>
+              )}
+              {!voiceEnabled && (
+                <span className="px-2 py-0.5 rounded-md bg-slate-700/60 border border-slate-500/40 text-[10px] font-bold text-slate-200 inline-flex items-center gap-1">
+                  <MicOff className="w-3 h-3 shrink-0" />
+                  <span>Voice Off</span>
                 </span>
               )}
             </div>
@@ -259,7 +306,7 @@ export function BoardGameWaitingRoom({
             ) : (
               <>
                 <Sparkles className="w-3.5 h-3.5 text-[#38B6FF] shrink-0" />
-                <span className="text-[#BAE6FD] font-bold">Practice · XP &amp; Tasks (0 Coins)</span>
+                <span className="text-[#BAE6FD] font-bold">Friendly Match · XP &amp; ELO Stats</span>
               </>
             )}
           </div>
@@ -275,6 +322,245 @@ export function BoardGameWaitingRoom({
             </div>
           )}
         </div>
+
+        {/* Host Controls Bar (Lock, Voice Toggle, Pre-Match Settings) */}
+        {isHost && (onToggleLock || onToggleVoice || onUpdateSettings) && (
+          <div className="px-3.5 py-2 bg-[#0B1220] border-t border-[#1D2D44] flex flex-wrap items-center gap-2">
+            {onToggleLock && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={onToggleLock}
+                className={`min-h-[36px] px-2.5 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition ${
+                  isLocked
+                    ? 'bg-rose-500/15 border-rose-400/50 text-rose-200'
+                    : 'bg-[#131F32] border-[#24364A] text-[#CBD5E1] hover:text-white'
+                }`}
+              >
+                {isLocked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
+                <span>{isLocked ? 'Unlock Room' : 'Lock Room'}</span>
+              </button>
+            )}
+            {onToggleVoice && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={onToggleVoice}
+                className={`min-h-[36px] px-2.5 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition ${
+                  voiceEnabled
+                    ? 'bg-emerald-500/15 border-emerald-400/45 text-emerald-200'
+                    : 'bg-slate-800 border-slate-600 text-slate-300'
+                }`}
+              >
+                {voiceEnabled ? <Mic className="w-3.5 h-3.5" /> : <MicOff className="w-3.5 h-3.5" />}
+                <span>{voiceEnabled ? 'Voice On' : 'Voice Off'}</span>
+              </button>
+            )}
+            {onUpdateSettings && (
+              <button
+                type="button"
+                onClick={() => setShowSettings((v) => !v)}
+                className={`min-h-[36px] px-2.5 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition ${
+                  showSettings
+                    ? 'bg-[#087FFF]/25 border-[#38B6FF] text-white'
+                    : 'bg-[#131F32] border-[#24364A] text-[#CBD5E1] hover:text-white'
+                }`}
+              >
+                <Settings className="w-3.5 h-3.5" />
+                <span>Rules &amp; Theme</span>
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Pre-Match Host Settings Drawer */}
+        {isHost && showSettings && onUpdateSettings && (
+          <div className="px-3.5 py-3 bg-[#090F1A] border-t border-[#1D2D44] space-y-2.5">
+            {gameId === 'chess_duel' && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-bold text-[#91A1B5] mr-1">Clock:</span>
+                {CHESS_TIME_CONTROLS.map((tc) => (
+                  <button
+                    key={tc.id}
+                    type="button"
+                    onClick={() => onUpdateSettings({ ...settings, chessTimeControl: tc.id })}
+                    className={`min-h-[34px] px-2.5 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                      (settings.chessTimeControl || 'rapid_10') === tc.id
+                        ? 'bg-[#087FFF] border-[#38B6FF] text-white'
+                        : 'bg-[#111A28] border-[#24364A] text-[#CBD5E1]'
+                    }`}
+                  >
+                    {tc.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {gameId === 'ludo_royale' && (
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateSettings({
+                      ...settings,
+                      ludoExitRule: settings.ludoExitRule === 'ONE_OR_SIX' ? 'SIX_ONLY' : 'ONE_OR_SIX',
+                    })
+                  }
+                  className="min-h-[34px] px-2.5 rounded-lg bg-[#111A28] border border-[#24364A] text-[11px] font-bold text-[#E2E8F0] cursor-pointer"
+                >
+                  Exit Home: {settings.ludoExitRule === 'ONE_OR_SIX' ? '1 or 6' : '6 Only'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateSettings({
+                      ...settings,
+                      ludoFastCaptureBonus: !settings.ludoFastCaptureBonus,
+                    })
+                  }
+                  className={`min-h-[34px] px-2.5 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                    settings.ludoFastCaptureBonus
+                      ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
+                      : 'bg-[#111A28] border-[#24364A] text-[#CBD5E1]'
+                  }`}
+                >
+                  Capture Extra Turn: {settings.ludoFastCaptureBonus ? 'ON' : 'OFF'}
+                </button>
+              </div>
+            )}
+
+            {gameId === 'quiz_battle' && (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] font-bold text-[#91A1B5]">Category:</span>
+                  {['ALL', ...QUIZ_CATEGORIES].map((cat) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => onUpdateSettings({ ...settings, quizCategory: cat })}
+                      className={`min-h-[30px] px-2 rounded-lg border text-[10px] font-bold cursor-pointer ${
+                        (settings.quizCategory || 'ALL') === cat
+                          ? 'bg-[#087FFF] border-[#38B6FF] text-white'
+                          : 'bg-[#111A28] border-[#24364A] text-[#CBD5E1]'
+                      }`}
+                    >
+                      {cat}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] font-bold text-[#91A1B5]">Difficulty:</span>
+                  {['ALL', ...QUIZ_DIFFICULTIES].map((diff) => (
+                    <button
+                      key={diff}
+                      type="button"
+                      onClick={() => onUpdateSettings({ ...settings, quizDifficulty: diff })}
+                      className={`min-h-[30px] px-2 rounded-lg border text-[10px] font-bold cursor-pointer ${
+                        (settings.quizDifficulty || 'ALL') === diff
+                          ? 'bg-[#F5C542] border-[#FFE07D] text-[#070A10]'
+                          : 'bg-[#111A28] border-[#24364A] text-[#CBD5E1]'
+                      }`}
+                    >
+                      {diff}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateSettings({ ...settings, quizDailyChallenge: !settings.quizDailyChallenge })
+                    }
+                    className={`min-h-[30px] px-2 rounded-lg border text-[10px] font-bold cursor-pointer ${
+                      settings.quizDailyChallenge
+                        ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
+                        : 'bg-[#111A28] border-[#24364A] text-[#CBD5E1]'
+                    }`}
+                  >
+                    Daily Challenge: {settings.quizDailyChallenge ? 'ON' : 'OFF'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {gameId === 'kart_smash' && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-bold text-[#91A1B5]">Track:</span>
+                {KART_TRACK_CATALOG.map((tr) => (
+                  <button
+                    key={tr.id}
+                    type="button"
+                    onClick={() => onUpdateSettings({ ...settings, kartTrackId: tr.id })}
+                    className={`min-h-[32px] px-2.5 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                      (settings.kartTrackId || 'golden_circuit') === tr.id
+                        ? 'bg-[#F5C542] border-[#FFE07D] text-[#070A10]'
+                        : 'bg-[#111A28] border-[#24364A] text-[#CBD5E1]'
+                    }`}
+                  >
+                    {tr.name}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {gameId === 'lucky_fishing' && (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] font-bold text-[#91A1B5]">Location:</span>
+                  {FISHING_LOCATION_CATALOG.map((loc) => (
+                    <button
+                      key={loc.id}
+                      type="button"
+                      onClick={() => onUpdateSettings({ ...settings, fishingLocationId: loc.id })}
+                      className={`min-h-[30px] px-2 rounded-lg border text-[10px] font-bold cursor-pointer ${
+                        (settings.fishingLocationId || 'sunset_pier') === loc.id
+                          ? 'bg-[#087FFF] border-[#38B6FF] text-white'
+                          : 'bg-[#111A28] border-[#24364A] text-[#CBD5E1]'
+                      }`}
+                    >
+                      {loc.name}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] font-bold text-[#91A1B5]">Rod:</span>
+                  {FISHING_ROD_CATALOG.map((rod) => (
+                    <button
+                      key={rod.id}
+                      type="button"
+                      onClick={() => onUpdateSettings({ ...settings, fishingRodId: rod.id })}
+                      className={`min-h-[30px] px-2 rounded-lg border text-[10px] font-bold cursor-pointer ${
+                        (settings.fishingRodId || 'bamboo') === rod.id
+                          ? 'bg-[#F5C542] border-[#FFE07D] text-[#070A10]'
+                          : 'bg-[#111A28] border-[#24364A] text-[#CBD5E1]'
+                      }`}
+                    >
+                      {rod.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {(gameId === 'chess_duel' || gameId === 'carrom_adda' || gameId === 'pool_8ball') && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-bold text-[#91A1B5]">Theme:</span>
+                {BOARD_THEME_CATALOG.map((th) => (
+                  <button
+                    key={th.id}
+                    type="button"
+                    onClick={() => onUpdateSettings({ ...settings, boardTheme: th.id })}
+                    className={`min-h-[30px] px-2.5 rounded-lg border text-[10px] font-bold cursor-pointer ${
+                      (settings.boardTheme || 'classic') === th.id
+                        ? 'bg-[#087FFF] border-[#38B6FF] text-white'
+                        : 'bg-[#111A28] border-[#24364A] text-[#CBD5E1]'
+                    }`}
+                  >
+                    {th.name}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* 2. Players 2-Column Grid (strictly inside screen width) */}
@@ -287,7 +573,7 @@ export function BoardGameWaitingRoom({
             </span>
           </h3>
           <span className="text-[11px] font-semibold text-[#91A1B5]">
-            {isPractice ? 'Practice Mode' : `Min ${requiredPlayers} to start`}
+            {`Min ${requiredPlayers} real players to start`}
           </span>
         </div>
 
@@ -344,13 +630,18 @@ export function BoardGameWaitingRoom({
                   )}
                 </div>
 
-                {/* Name + Level + Team/Practice badges */}
+                {/* Name + Level + ELO + Team badges */}
                 <div className="box-border w-full min-w-0 text-center space-y-0.5">
                   <p className="text-xs font-extrabold text-white leading-snug break-words line-clamp-2">
                     {p.username}
                   </p>
                   <div className="flex items-center justify-center gap-1 flex-wrap text-[10px] font-mono-num font-bold text-[#91A1B5]">
-                    <span>{p.isBot ? p.botLabel || 'Practice' : `Lv.${p.level || 1}`}</span>
+                    <span>Lv.{p.level || 1}</span>
+                    {typeof p.elo === 'number' && (
+                      <span className="px-1 rounded bg-sky-500/15 text-sky-300 text-[9px]">
+                        {p.elo} ELO
+                      </span>
+                    )}
                     {p.teamId && (
                       <span className="px-1 rounded bg-[#F5C542]/18 text-[#FFE07D] text-[9px]">
                         Team {p.teamId}
@@ -369,8 +660,43 @@ export function BoardGameWaitingRoom({
                         : 'bg-slate-700/50 border border-slate-600 text-slate-300'
                   }`}
                 >
-                  {p.isHost ? 'Host' : p.isBot ? 'Ready' : p.isReady ? 'Ready' : 'Waiting'}
+                  {p.isHost ? 'Host' : p.isReady ? 'Ready' : 'Waiting'}
                 </span>
+
+                {/* Host Actions on Non-Host Seats */}
+                {isHost && !isMe && (onKickPlayer || onTransferHost) && (
+                  <div
+                    className="flex items-center justify-center gap-1.5 pt-0.5"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {onTransferHost && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => onTransferHost(p.uid)}
+                        title={`Make ${p.username} host`}
+                        aria-label={`Transfer host to ${p.username}`}
+                        className="h-7 px-2 rounded-lg bg-[#162336] hover:bg-[#F5C542]/20 border border-[#2C425E] hover:border-[#F5C542]/50 text-[10px] font-bold text-[#FFE07D] inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <ArrowLeftRight className="w-3 h-3" />
+                        <span>Host</span>
+                      </button>
+                    )}
+                    {onKickPlayer && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => onKickPlayer(p.uid)}
+                        title={`Kick ${p.username}`}
+                        aria-label={`Kick ${p.username}`}
+                        className="h-7 px-2 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 border border-rose-400/40 text-[10px] font-bold text-rose-200 inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <UserMinus className="w-3 h-3" />
+                        <span>Kick</span>
+                      </button>
+                    )}
+                  </div>
+                )}
               </button>
             );
           })}
@@ -508,18 +834,6 @@ export function BoardGameWaitingRoom({
                   : 'START'}
               </span>
             </button>
-
-            {mode === 'FREE' && missingPlayers > 0 && onFillPracticeBots && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={onFillPracticeBots}
-                className="min-h-[48px] px-3.5 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/50 text-sky-100 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 disabled:opacity-45"
-              >
-                <Bot className="w-4 h-4 shrink-0" />
-                <span>Fill Practice</span>
-              </button>
-            )}
 
             <button
               type="button"

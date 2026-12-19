@@ -172,6 +172,7 @@ export function VoiceSessionProvider({ children }: { children: React.ReactNode }
     localAudioLevel: 0,
     subscribedUsers: [],
     lastError: null,
+    missingEnv: [],
     tokenExpiresAtMs: null,
   });
   const [voiceSpeakingLevels, setVoiceSpeakingLevels] = useState<Record<string, number>>({});
@@ -265,6 +266,40 @@ export function VoiceSessionProvider({ children }: { children: React.ReactNode }
 
   const refreshVoiceStatus = useCallback(async () => {
     const perm = await queryMicPermissionState();
+    const applyStatus = (
+      provider: VoiceProviderType,
+      configured: boolean,
+      error?: string | null,
+      missingEnv?: string[]
+    ) => {
+      const adapter = adapterRef.current;
+      if (adapter) {
+        if (!configured && !activeRoomRef.current) {
+          adapter.setUnconfigured(provider, error || 'Voice is not configured', perm, missingEnv);
+        } else {
+          adapter.syncProviderStatus(provider, configured, error, perm, missingEnv);
+        }
+      } else {
+        setVoiceDiagnostics((prev) => ({
+          ...prev,
+          provider,
+          configured,
+          micPermission: perm,
+          missingEnv: configured ? [] : missingEnv || [],
+          connectionState: configured
+            ? prev.connectionState === 'not_configured'
+              ? 'offline'
+              : prev.connectionState
+            : 'not_configured',
+          lastError: configured
+            ? prev.lastError?.startsWith('Voice is not configured')
+              ? null
+              : prev.lastError
+            : error || 'Voice is not configured',
+        }));
+      }
+    };
+
     if (!rivoUser) {
       try {
         const health = await apiRequest<{
@@ -273,68 +308,42 @@ export function VoiceSessionProvider({ children }: { children: React.ReactNode }
         }>('/api/health');
         const provider = health.voiceProvider || VOICE_CONFIG.voiceProvider;
         const configured = Boolean(health.voiceConfigured);
-        const adapter = adapterRef.current;
-        if (adapter) {
-          if (!configured && !activeRoomRef.current) {
-            adapter.setUnconfigured(provider, 'Voice is not configured', perm);
-          } else {
-            adapter.syncProviderStatus(provider, configured, null, perm);
-          }
-        } else {
-          setVoiceDiagnostics((prev) => ({
-            ...prev,
-            provider,
-            configured,
-            micPermission: perm,
-            connectionState: configured
-              ? prev.connectionState === 'not_configured'
-                ? 'offline'
-                : prev.connectionState
-              : 'not_configured',
-            lastError: configured
-              ? prev.lastError === 'Voice is not configured'
-                ? null
-                : prev.lastError
-              : 'Voice is not configured',
-          }));
-        }
+        applyStatus(
+          provider,
+          configured,
+          configured ? null : 'Voice is not configured',
+          []
+        );
       } catch {
         setVoiceDiagnostics((prev) => ({ ...prev, micPermission: perm }));
       }
       return;
     }
+
     try {
       const status = await apiRequest<{
         provider: VoiceProviderType;
         configured: boolean;
+        missingEnv?: string[];
         error?: string | null;
       }>('/api/voice/status');
-      const adapter = adapterRef.current;
-      if (adapter) {
-        if (!status.configured && !activeRoomRef.current) {
-          adapter.setUnconfigured(status.provider, status.error || 'Voice is not configured', perm);
-        } else {
-          adapter.syncProviderStatus(status.provider, status.configured, status.error, perm);
-        }
-      } else {
-        setVoiceDiagnostics((prev) => ({
-          ...prev,
-          provider: status.provider,
-          configured: status.configured,
-          micPermission: perm,
-          connectionState: status.configured
-            ? prev.connectionState === 'not_configured'
-              ? 'offline'
-              : prev.connectionState
-            : 'not_configured',
-          lastError: status.configured
-            ? prev.lastError === 'Voice is not configured'
-              ? null
-              : prev.lastError
-            : status.error || 'Voice is not configured',
-        }));
-      }
+      applyStatus(status.provider, status.configured, status.error, status.missingEnv);
     } catch (err: any) {
+      // Fallback to public /api/health if /api/voice/status fails transiently (e.g. session registration race)
+      try {
+        const health = await apiRequest<{
+          voiceProvider?: VoiceProviderType;
+          voiceConfigured?: boolean;
+        }>('/api/health');
+        const provider = health.voiceProvider || VOICE_CONFIG.voiceProvider;
+        const configured = Boolean(health.voiceConfigured);
+        if (configured) {
+          applyStatus(provider, true, null, []);
+          return;
+        }
+      } catch {
+        // Ignore secondary health failure; keep lastError honest without blaming credentials
+      }
       setVoiceDiagnostics((prev) => ({
         ...prev,
         micPermission: perm,
@@ -418,9 +427,10 @@ export function VoiceSessionProvider({ children }: { children: React.ReactNode }
     const onGesture = () => {
       void unlockVoiceAudio();
     };
-    window.addEventListener('pointerdown', onGesture, { once: true, passive: true });
-    window.addEventListener('touchstart', onGesture, { once: true, passive: true });
-    window.addEventListener('keydown', onGesture, { once: true });
+    const onceOnly = !voiceDiagnostics.autoplayBlocked;
+    window.addEventListener('pointerdown', onGesture, { once: onceOnly, passive: true });
+    window.addEventListener('touchstart', onGesture, { once: onceOnly, passive: true });
+    window.addEventListener('keydown', onGesture, { once: onceOnly });
     return () => {
       window.removeEventListener('pointerdown', onGesture);
       window.removeEventListener('touchstart', onGesture);
@@ -440,11 +450,13 @@ export function VoiceSessionProvider({ children }: { children: React.ReactNode }
       adapter.setSpeakerMuted(speakerMuted);
 
       const tokenPayload = await requestVoiceToken(room.id);
-      if (!tokenPayload) return;
+      if (!tokenPayload || activeRoomRef.current?.id !== room.id) return;
       if (!tokenPayload.configured) {
         adapter.setUnconfigured(
           tokenPayload.provider || VOICE_CONFIG.voiceProvider,
-          tokenPayload.error || 'Voice is not configured'
+          tokenPayload.error || 'Voice is not configured',
+          undefined,
+          tokenPayload.missingEnv
         );
         return;
       }
@@ -522,8 +534,11 @@ export function VoiceSessionProvider({ children }: { children: React.ReactNode }
         return false;
       }
 
+      void unlockVoiceAudio();
+
       // Fetch fresh server-authoritative token (server confirms seat + not muted)
       const tokenPayload = await requestVoiceToken(room.id);
+      if (activeRoomRef.current?.id !== room.id) return false;
       if (!tokenPayload) {
         setSessionError('Unable to reach the voice server right now. Please try again.');
         return false;
@@ -531,7 +546,9 @@ export function VoiceSessionProvider({ children }: { children: React.ReactNode }
       if (!tokenPayload.configured) {
         adapter.setUnconfigured(
           tokenPayload.provider || VOICE_CONFIG.voiceProvider,
-          tokenPayload.error || 'Voice is not configured'
+          tokenPayload.error || 'Voice is not configured',
+          undefined,
+          tokenPayload.missingEnv
         );
         // Do not also set sessionError so "Voice is not configured" appears only once in the room banner
         return false;
@@ -627,6 +644,7 @@ export function VoiceSessionProvider({ children }: { children: React.ReactNode }
       return;
     }
 
+    void unlockVoiceAudio();
     const nextMuted = !micMutedRef.current;
     const ok = await adapter.setMicMuted(nextMuted);
     if (ok) {
@@ -970,6 +988,37 @@ export function VoiceSessionProvider({ children }: { children: React.ReactNode }
     });
     return unsub;
   }, [leaveRoom, stopLocalMicOnly, triggerLocalSeatEmote]);
+
+  // Coordinate single active microphone/speaker between minimized Voice Room and Game Match Voice
+  const restoreRoomSpeakerOnGameEndRef = useRef(false);
+  const speakerMutedStateRef = useRef(speakerMuted);
+  speakerMutedStateRef.current = speakerMuted;
+
+  useEffect(() => {
+    const onGameClaimVoice = () => {
+      if (micActiveRef.current) {
+        void stopLocalMicOnly();
+      }
+      if (activeRoomRef.current && !speakerMutedStateRef.current) {
+        restoreRoomSpeakerOnGameEndRef.current = true;
+        setSpeakerMuted(true);
+        adapterRef.current?.setSpeakerMuted(true);
+      }
+    };
+    const onGameReleaseVoice = () => {
+      if (restoreRoomSpeakerOnGameEndRef.current) {
+        restoreRoomSpeakerOnGameEndRef.current = false;
+        setSpeakerMuted(false);
+        adapterRef.current?.setSpeakerMuted(false);
+      }
+    };
+    window.addEventListener('rivo:game-voice-claim', onGameClaimVoice);
+    window.addEventListener('rivo:game-voice-release', onGameReleaseVoice);
+    return () => {
+      window.removeEventListener('rivo:game-voice-claim', onGameClaimVoice);
+      window.removeEventListener('rivo:game-voice-release', onGameReleaseVoice);
+    };
+  }, [stopLocalMicOnly]);
 
   // Clean up on sign-out or unmount
   useEffect(() => {

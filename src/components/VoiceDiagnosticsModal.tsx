@@ -111,14 +111,19 @@ export function VoiceDiagnosticsModal({ open, onClose }: VoiceDiagnosticsModalPr
               <AlertTriangle className="w-4 h-4 text-rose-300 shrink-0 mt-0.5" />
               <div className="space-y-1">
                 <p className="font-bold">Voice is not configured</p>
-                <p className="text-rose-200/85">
-                  Provider <span className="font-mono font-semibold">{d.provider}</span> credentials
-                  are missing on the server. Add{' '}
-                  {d.provider === 'agora'
-                    ? 'AGORA_APP_ID and AGORA_APP_CERTIFICATE'
-                    : 'LIVEKIT_URL, LIVEKIT_API_KEY, and LIVEKIT_API_SECRET'}{' '}
-                  in server environment variables.
-                </p>
+                {d.missingEnv && d.missingEnv.length > 0 ? (
+                  <p className="text-rose-200/85">
+                    Provider <span className="font-mono font-semibold">{d.provider}</span> credentials
+                    are missing on the server. Add{' '}
+                    <span className="font-mono font-semibold">{d.missingEnv.join(', ')}</span> in
+                    server environment variables.
+                  </p>
+                ) : (
+                  <p className="text-rose-200/85">
+                    {d.lastError ||
+                      `Provider ${d.provider} credentials are missing in server environment variables.`}
+                  </p>
+                )}
               </div>
             </div>
           )}

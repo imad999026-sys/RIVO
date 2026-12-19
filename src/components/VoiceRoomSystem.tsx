@@ -57,6 +57,7 @@ import {
   getRelationshipLinkPalette,
 } from '../config/roomConfig';
 import { EMOTE_COOLDOWN_MS, parseEmoteMessage } from '../config/emotesConfig';
+import { getBffLevelEffectSpec } from '../config/bffConfig';
 import {
   AvatarWithFrame,
   RIVO_ASSETS,
@@ -67,7 +68,7 @@ import {
 } from './RivoBrand';
 import { CoinIcon } from './CoinIcon';
 import { RivoCharmBadge, RivoRoomLevelBadge, RivoVipBadge } from './RivoBadges';
-import { ActiveSpeakersHeartbeat, LuxuryRoomBackdrop } from './LuxuryRoomBackdrop';
+import { LuxuryRoomBackdrop } from './LuxuryRoomBackdrop';
 import { RoomBackgroundModal } from './RoomBackgroundModal';
 import { VoiceRoomMemberSheet } from './VoiceRoomMemberSheet';
 import { RoomInviteSheet } from './RoomInviteSheet';
@@ -76,6 +77,7 @@ import { AdvancedRoomLevelView } from './AdvancedRoomLevelView';
 import { RivoGiftStoreSheet } from './RivoGiftStoreSheet';
 import { RoomEntranceBanner } from './RoomEntranceBanner';
 import { RoomVideoStage } from './RoomVideoStage';
+import { BffTagVisualEffects } from './BffTagVisualEffects';
 import { RelationshipTagIconSvg } from './RelationshipTagIconSvg';
 import {
   ChatEmoteBubble,
@@ -429,6 +431,29 @@ export function VoiceRoomSystem({
       chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
     }
   }, [activeRoom?.messages.length]);
+
+  // Verified server-authoritative mutual Guard heartbeat (10 pts / 10 min, 30 pts/day cap)
+  useEffect(() => {
+    if (!activeRoom?.id || activeRoom.status !== 'OPEN' || !rivoUser?.uid) return;
+    let cancelled = false;
+    const roomId = activeRoom.id;
+
+    const sendHeartbeat = () => {
+      if (cancelled) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void apiRequest('/api/bff/guard/heartbeat', {
+        method: 'POST',
+        body: { roomId },
+      }).catch(() => {});
+    };
+
+    sendHeartbeat();
+    const timer = window.setInterval(sendHeartbeat, 30_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [activeRoom?.id, activeRoom?.status, rivoUser?.uid]);
 
   const handleLeaveRoom = async () => {
     if (!activeRoom) return;
@@ -1006,15 +1031,6 @@ export function VoiceRoomSystem({
       topLeftSeat?.occupantUid && !topLeftSeat.isOwnerAbsent && topRightSeat?.occupantUid
     );
     const topPairSpeaking = topLeftSpeaking || topRightSpeaking;
-    const showTopHeartbeat =
-      partnerSeatEnabled || (topLeftSpeaking && topRightSpeaking);
-    const showRibbonHeartbeat =
-      liveSpeakingSeats.length >= 2 &&
-      !(
-        liveSpeakingSeats.length === 2 &&
-        topLeftSpeaking &&
-        topRightSpeaking
-      );
 
     const isOwnerViewer = rivoUser.uid === activeRoom.ownerUid;
 
@@ -1683,18 +1699,19 @@ export function VoiceRoomSystem({
                         : m.content}
                     </p>
                     {gm && (
-                      <div className="grid grid-cols-2 gap-2 mt-1 text-[10px] font-mono-num tabular-nums font-semibold">
-                        <div className="min-w-0 inline-flex items-center gap-1 text-[#F5C542]">
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 mt-1 text-[10px] font-mono-num tabular-nums font-semibold">
+                        <span className="inline-flex items-center gap-1 text-white/85 whitespace-nowrap">
                           <CoinIcon size="xs" className="shrink-0" />
-                          <span className="whitespace-nowrap">
-                            RIVO Coins +{(gm.rivoCoinsAwarded ?? 0).toLocaleString()}
+                          <span>Price {gm.totalCoins.toLocaleString()}</span>
+                        </span>
+                        {(gm.rivoCoinsAwarded ?? 0) > 0 && (
+                          <span className="inline-flex items-center gap-1 text-[#F5C542] whitespace-nowrap">
+                            <span>Reward +{gm.rivoCoinsAwarded.toLocaleString()}</span>
                           </span>
-                        </div>
-                        <div className="min-w-0 inline-flex items-center text-pink-300">
-                          <span className="whitespace-nowrap">
-                            Charm +{(gm.charmAwarded ?? 0).toLocaleString()}
-                          </span>
-                        </div>
+                        )}
+                        <span className="inline-flex items-center text-pink-300 whitespace-nowrap">
+                          <span>Charm +{(gm.charmAwarded ?? 0).toLocaleString()}</span>
+                        </span>
                       </div>
                     )}
                   </div>
@@ -2298,6 +2315,8 @@ export function VoiceRoomSystem({
           const seatA = activeRoom.seats[selectedTagLink.seatIndexA];
           const seatB = activeRoom.seats[selectedTagLink.seatIndexB];
           const palette = getRelationshipLinkPalette('TAG', selectedTagLink.tagId);
+          const tagLevel = Math.max(1, Math.min(10, Number(selectedTagLink.tagLevel || 1)));
+          const effectSpec = getBffLevelEffectSpec(tagLevel);
           return (
             <div
               className="fixed inset-0 z-[95] bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
@@ -2308,7 +2327,7 @@ export function VoiceRoomSystem({
                 className="w-full max-w-sm rounded-t-3xl sm:rounded-3xl bg-[#12081F] border border-[#D4A143]/40 p-5 space-y-4 shadow-2xl"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2.5">
                     <RelationshipTagIconSvg
                       tagId={selectedTagLink.tagId || 'friend'}
                       size={28}
@@ -2317,8 +2336,8 @@ export function VoiceRoomSystem({
                       <h3 className="font-display text-base font-bold text-white leading-tight">
                         {selectedTagLink.label}
                       </h3>
-                      <p className="text-[11px] font-mono-num" style={{ color: palette.light }}>
-                        Relationship Tag · Lv.{selectedTagLink.tagLevel || 1}
+                      <p className="text-[11px] font-mono-num tabular-nums" style={{ color: palette.light }}>
+                        Lv.{tagLevel} / 10 · {effectSpec.title}
                       </p>
                     </div>
                   </div>
@@ -2361,11 +2380,17 @@ export function VoiceRoomSystem({
                         </span>
                       </button>
                       {i === 0 && (
-                        <div className="flex flex-col items-center">
-                          <RelationshipTagIconSvg
-                            tagId={selectedTagLink.tagId || 'friend'}
-                            size={44}
-                          />
+                        <div className="flex flex-col items-center overflow-visible">
+                          <BffTagVisualEffects
+                            level={tagLevel}
+                            tagId={selectedTagLink.tagId}
+                            size="md"
+                          >
+                            <RelationshipTagIconSvg
+                              tagId={selectedTagLink.tagId || 'friend'}
+                              size={44}
+                            />
+                          </BffTagVisualEffects>
                         </div>
                       )}
                     </React.Fragment>

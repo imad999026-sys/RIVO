@@ -396,21 +396,44 @@ export function mountGame3DStage({
     tableMesh.receiveShadow = true;
     arenaGroup.add(tableMesh);
 
-    // InstancedMesh for 6 racked balls + cue ball (7 spheres -> 1 draw call!)
-    const ballColors = ['#FACC15', '#2563EB', '#EF4444', '#7C3AED', '#F97316', '#0F172A', '#F8FAFC'];
+    // InstancedMesh for all 15 racked balls + cue ball (16 spheres -> 1 draw call!)
+    const rackOrderColors = [
+      '#FACC15', // 1 solid
+      '#FDE047', // 9 stripe
+      '#2563EB', // 2 solid
+      '#60A5FA', // 10 stripe
+      '#0F172A', // 8 black center
+      '#DC2626', // 3 solid
+      '#F87171', // 11 stripe
+      '#7C3AED', // 4 solid
+      '#A78BFA', // 12 stripe
+      '#EA580C', // 5 solid
+      '#FB923C', // 13 stripe
+      '#16A34A', // 6 solid
+      '#4ADE80', // 14 stripe
+      '#FCA5A5', // 15 stripe
+      '#991B1B', // 7 solid
+      '#F8FAFC', // 0 cue ball
+    ];
     const ballsInst = new THREE.InstancedMesh(
-      new THREE.SphereGeometry(0.19, 14, 14),
+      new THREE.SphereGeometry(0.16, 14, 14),
       new THREE.MeshStandardMaterial({ color: '#FFFFFF', roughness: 0.12, metalness: 0.16 }),
-      ballColors.length
+      rackOrderColors.length
     );
-    ballColors.forEach((hex, idx) => {
-      if (idx === 6) {
-        _dummy.position.set(-1.3, 0.26, 0);
-      } else {
-        const row = Math.floor(idx / 3);
-        const col = idx % 3;
-        _dummy.position.set(0.75 + row * 0.42, 0.26, (col - 1) * 0.42);
+    const ballPositions: [number, number][] = [];
+    const rSpacing = 0.335;
+    for (let row = 0; row < 5; row++) {
+      for (let col = 0; col <= row; col++) {
+        ballPositions.push([
+          0.55 + row * rSpacing * 0.87,
+          (col - row * 0.5) * rSpacing,
+        ]);
       }
+    }
+    ballPositions.push([-1.45, 0]); // Cue ball
+    rackOrderColors.forEach((hex, idx) => {
+      const [bx, bz] = ballPositions[idx] || [0, 0];
+      _dummy.position.set(bx, 0.23, bz);
       _dummy.rotation.set(0, 0, 0);
       _dummy.scale.set(1, 1, 1);
       _dummy.updateMatrix();

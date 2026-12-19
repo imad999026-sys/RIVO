@@ -1,14 +1,16 @@
 import React from 'react';
 import { Crown, Heart, Sparkles, Gift } from 'lucide-react';
+import { RELATIONSHIP_TAG_DEFS } from '../config/roomConfig';
 import {
-  RELATIONSHIP_TAG_DEFS,
-  computeRelationshipTagLevel,
-} from '../config/roomConfig';
+  computeBffBondLevel,
+  getBffTagEffectiveBondPoints,
+} from '../config/bffConfig';
 import type {
   ActiveMarriageProfileBadge,
   UserSavedRelationshipTag,
 } from '../types/rivo';
 import { RingCollectionArtwork } from './RingCollectionArtwork';
+import { BffTagVisualEffects } from './BffTagVisualEffects';
 import { RelationshipTagIconSvg } from './RelationshipTagIconSvg';
 import cpCardBackdrop from '../assets/images/cp_card_royal_stage_1795944970659.jpg';
 
@@ -60,16 +62,16 @@ export const CpTagsView: React.FC<CpTagsViewProps> = ({
     const rawKey = String(tag.tagId || '').toLowerCase();
     const key = rawKey === 'sis' ? 'siblings' : rawKey === 'confidant' ? 'confident' : rawKey;
     const existing = bestTagById.get(key);
-    const coins = tag.giftCoinsTotal ?? tag.winningBid ?? 0;
-    const existingCoins = existing ? existing.giftCoinsTotal ?? existing.winningBid ?? 0 : -1;
-    if (!existing || coins > existingCoins) {
+    const pts = getBffTagEffectiveBondPoints(tag);
+    const existingPts = existing ? getBffTagEffectiveBondPoints(existing) : -1;
+    if (!existing || pts > existingPts) {
       bestTagById.set(key, tag);
     }
   }
 
   // Exclusive relationships = active CP partner + top 2 highest-level relationship tags
   const exclusiveBonds = [...savedRelationshipTags]
-    .sort((a, b) => (b.giftCoinsTotal ?? b.winningBid ?? 0) - (a.giftCoinsTotal ?? a.winningBid ?? 0))
+    .sort((a, b) => getBffTagEffectiveBondPoints(b) - getBffTagEffectiveBondPoints(a))
     .slice(0, 2);
 
   return (
@@ -295,7 +297,9 @@ export const CpTagsView: React.FC<CpTagsViewProps> = ({
             )}
 
             {exclusiveBonds.map((bond) => {
-              const lvlInfo = computeRelationshipTagLevel(bond.giftCoinsTotal ?? bond.winningBid ?? 0);
+              const bondPts = getBffTagEffectiveBondPoints(bond);
+              const lvlInfo = computeBffBondLevel(bondPts);
+              const level = bond.tagLevel || lvlInfo.level;
               return (
                 <button
                   key={bond.id}
@@ -303,10 +307,12 @@ export const CpTagsView: React.FC<CpTagsViewProps> = ({
                   onClick={() =>
                     onSelectTag ? onSelectTag(bond) : onOpenUserProfile?.(bond.partnerUid)
                   }
-                  className="flex items-center gap-3 py-2 px-1.5 text-left cursor-pointer bg-transparent hover:scale-[1.01] transition-transform"
+                  className="flex items-center gap-3 py-2 px-1.5 text-left cursor-pointer bg-transparent hover:scale-[1.01] transition-transform overflow-visible"
                 >
-                  <div className="shrink-0 drop-shadow-[0_6px_14px_rgba(0,0,0,0.28)]">
-                    <RelationshipTagIconSvg tagId={bond.tagId} size={42} />
+                  <div className="shrink-0 overflow-visible">
+                    <BffTagVisualEffects level={level} tagId={bond.tagId} size="sm">
+                      <RelationshipTagIconSvg tagId={bond.tagId} size={42} />
+                    </BffTagVisualEffects>
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
@@ -314,18 +320,18 @@ export const CpTagsView: React.FC<CpTagsViewProps> = ({
                         {bond.tagLabel === 'Confident' ? 'Confidant' : bond.tagLabel}
                       </span>
                       <span
-                        className={`text-[10px] font-bold font-mono-num ${
+                        className={`text-[10px] font-bold font-mono-num tabular-nums ${
                           isLight ? 'text-[#B45309]' : 'text-amber-300'
                         }`}
                       >
-                        Lv.{lvlInfo.level}
+                        Lv.{level}
                       </span>
                     </div>
                     <p className={`text-xs truncate ${isLight ? 'text-[#4B5563]' : 'text-[#C7D0DA]'}`}>
                       {bond.partnerName}
                     </p>
-                    <p className={`text-[10px] font-mono-num ${isLight ? 'text-[#8A94A6]' : 'text-[#91A1B5]'}`}>
-                      {(bond.giftCoinsTotal ?? bond.winningBid ?? 0).toLocaleString()} gift pts
+                    <p className={`text-[10px] font-mono-num tabular-nums ${isLight ? 'text-[#8A94A6]' : 'text-[#91A1B5]'}`}>
+                      {bondPts.toLocaleString()} bond pts
                     </p>
                   </div>
                 </button>
@@ -354,9 +360,10 @@ export const CpTagsView: React.FC<CpTagsViewProps> = ({
         <div className="grid grid-cols-2 gap-x-3 gap-y-4">
           {RELATIONSHIP_TAG_DEFS.map((tagDef) => {
             const bound = bestTagById.get(tagDef.id);
-            const giftCoins = bound ? Math.max(0, bound.giftCoinsTotal ?? bound.winningBid ?? 0) : 0;
-            const lvl = computeRelationshipTagLevel(giftCoins);
-            const isHighTier = Boolean(bound && lvl.level >= 6);
+            const bondPts = bound ? getBffTagEffectiveBondPoints(bound) : 0;
+            const lvl = computeBffBondLevel(bondPts);
+            const effectiveLvl = bound ? bound.tagLevel || lvl.level : 1;
+            const isHighTier = Boolean(bound && effectiveLvl >= 6);
 
             return (
               <div
@@ -369,40 +376,31 @@ export const CpTagsView: React.FC<CpTagsViewProps> = ({
                     onAddTag(tagDef.id);
                   }
                 }}
-                className={`relative py-2 px-1 bg-transparent transition-transform ${
+                className={`relative py-2 px-1 bg-transparent transition-transform overflow-visible ${
                   bound || onAddTag ? 'cursor-pointer hover:-translate-y-0.5' : 'opacity-75'
                 }`}
               >
-                {/* Soft ambient aura behind floating tag art (transparent edges, zero box) */}
-                {bound && (
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute top-0 left-0 w-14 h-14 rounded-full blur-xl opacity-45"
-                    style={{
-                      background: isHighTier
-                        ? 'radial-gradient(circle, rgba(245,196,81,0.75) 0%, transparent 72%)'
-                        : `radial-gradient(circle, ${tagDef.glowHex} 0%, transparent 72%)`,
-                    }}
-                  />
-                )}
-
                 {/* Top Row: Floating Tag Emblem + Name + Level */}
-                <div className="relative z-10 flex items-center gap-2.5 min-w-0">
+                <div className="relative z-10 flex items-center gap-2.5 min-w-0 overflow-visible">
                   <div
-                    className={`w-12 h-12 flex items-center justify-center shrink-0 bg-transparent ${
-                      bound
-                        ? 'drop-shadow-[0_6px_14px_rgba(0,0,0,0.32)]'
-                        : 'opacity-45 grayscale-[30%]'
+                    className={`w-12 h-12 flex items-center justify-center shrink-0 bg-transparent overflow-visible ${
+                      bound ? '' : 'opacity-45 grayscale-[30%]'
                     }`}
                   >
-                    <RelationshipTagIconSvg tagId={tagDef.id} size={46} />
+                    {bound ? (
+                      <BffTagVisualEffects level={effectiveLvl} tagId={tagDef.id} size="sm">
+                        <RelationshipTagIconSvg tagId={tagDef.id} size={46} />
+                      </BffTagVisualEffects>
+                    ) : (
+                      <RelationshipTagIconSvg tagId={tagDef.id} size={46} />
+                    )}
                   </div>
                   <div className="min-w-0 flex-1">
                     <p className={`text-xs font-extrabold truncate ${isLight ? 'text-[#111827]' : 'text-white'}`}>
                       {tagDef.label}
                     </p>
                     <span
-                      className="inline-block text-[10px] font-extrabold font-mono-num"
+                      className="inline-block text-[10px] font-extrabold font-mono-num tabular-nums"
                       style={{
                         color: bound
                           ? isHighTier
@@ -415,7 +413,7 @@ export const CpTagsView: React.FC<CpTagsViewProps> = ({
                             : '#91A1B5',
                       }}
                     >
-                      {bound ? `Lv.${lvl.level}` : 'Tap to add'}
+                      {bound ? `Lv.${effectiveLvl}` : 'Tap to add'}
                     </span>
                   </div>
                 </div>
@@ -456,7 +454,7 @@ export const CpTagsView: React.FC<CpTagsViewProps> = ({
                       </div>
                     </div>
 
-                    {/* Gift-based Tag Level XP Progress Bar */}
+                    {/* Bond Level XP Progress Bar */}
                     <div className="space-y-0.5">
                       <div className={`h-1 rounded-full overflow-hidden ${isLight ? 'bg-black/10' : 'bg-white/15'}`}>
                         <div
@@ -470,13 +468,13 @@ export const CpTagsView: React.FC<CpTagsViewProps> = ({
                         />
                       </div>
                       <div
-                        className={`flex items-center justify-between text-[9px] font-mono-num ${
+                        className={`flex items-center justify-between text-[9px] font-mono-num tabular-nums ${
                           isLight ? 'text-[#6B7280]' : 'text-[#91A1B5]'
                         }`}
                       >
-                        <span>{giftCoins.toLocaleString()} pts</span>
+                        <span>{bondPts.toLocaleString()} pts</span>
                         <span>
-                          {lvl.nextLevelCoins ? `Next ${lvl.nextLevelCoins.toLocaleString()}` : 'MAX'}
+                          {lvl.nextLevelPoints ? `Next ${lvl.nextLevelPoints.toLocaleString()}` : 'MAX'}
                         </span>
                       </div>
                     </div>

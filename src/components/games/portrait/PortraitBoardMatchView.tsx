@@ -27,6 +27,13 @@ interface PortraitBoardMatchViewProps {
   myUid: string;
   ludo?: LudoStateView | null;
   arcade?: ArcadeGameStateView | null;
+  chess?: Record<string, any> | null;
+  carrom?: Record<string, any> | null;
+  roomSettings?: {
+    boardTheme?: string;
+    ludoExitRule?: 'SIX_ONLY' | 'ONE_OR_SIX';
+    ludoFastCaptureBonus?: boolean;
+  };
   speakingUids?: string[];
   busy: boolean;
   isFinished: boolean;
@@ -50,6 +57,9 @@ export function PortraitBoardMatchView({
   myUid,
   ludo,
   arcade,
+  chess = null,
+  carrom = null,
+  roomSettings,
   speakingUids = [],
   busy,
   isFinished,
@@ -69,7 +79,13 @@ export function PortraitBoardMatchView({
   const turnIndex =
     gameId === 'ludo_royale'
       ? ludo?.turnIndex ?? 0
-      : arcade?.turnIndex ?? 0;
+      : gameId === 'carrom_adda' && carrom
+        ? Number(carrom.turnIndex ?? 0)
+        : gameId === 'chess_duel' && chess
+          ? chess.turn === 'b'
+            ? 1
+            : 0
+          : arcade?.turnIndex ?? 0;
 
   const activePlayer = players[turnIndex % Math.max(1, players.length)] || players[0];
   const activeUid = activePlayer?.uid || '';
@@ -156,6 +172,11 @@ export function PortraitBoardMatchView({
       const pIdx = players.findIndex((pl) => pl.uid === p.uid);
       return { label: pIdx === 0 ? 'White' : 'Black', value: `${p.score}` };
     }
+    if (gameId === 'pool_8ball') {
+      const grp = arcade?.data?.groupsByUid?.[p.uid] as 'SOLIDS' | 'STRIPES' | null | undefined;
+      const grpLabel = grp === 'SOLIDS' ? 'Solids' : grp === 'STRIPES' ? 'Stripes' : 'Open';
+      return { label: grpLabel, value: `${p.score}` };
+    }
     return { label: 'Score', value: `${p.score}` };
   };
 
@@ -214,6 +235,8 @@ export function PortraitBoardMatchView({
             myUid={myUid}
             isMyTurn={isMyTurn}
             busy={busy}
+            exitRule={roomSettings?.ludoExitRule}
+            fastCaptureBonus={roomSettings?.ludoFastCaptureBonus}
             onAction={onAction}
           />
         )}
@@ -221,7 +244,10 @@ export function PortraitBoardMatchView({
         {gameId === 'carrom_adda' && (
           <PortraitCarromBoard
             arcadeData={arcade?.data || {}}
-            lastAction={arcade?.lastAction || 'Drag back from the striker to aim & shoot.'}
+            carrom={carrom}
+            myUid={myUid}
+            boardTheme={roomSettings?.boardTheme}
+            lastAction={carrom?.lastSummary || arcade?.lastAction || 'Drag back from the striker to aim & shoot.'}
             isMyTurn={isMyTurn}
             busy={busy}
             activePlayerName={activePlayer?.username || 'Opponent'}
@@ -232,8 +258,10 @@ export function PortraitBoardMatchView({
         {gameId === 'pool_8ball' && (
           <PortraitPoolBoard
             arcadeData={arcade?.data || {}}
+            boardTheme={roomSettings?.boardTheme}
             lastAction={arcade?.lastAction || 'Drag on the felt to line up your shot.'}
             isMyTurn={isMyTurn}
+            myUid={myUid}
             busy={busy}
             activePlayerName={activePlayer?.username || 'Opponent'}
             onAction={onAction}
@@ -243,7 +271,10 @@ export function PortraitBoardMatchView({
         {gameId === 'chess_duel' && (
           <PortraitChessBoard
             arcadeData={arcade?.data || {}}
-            lastAction={arcade?.lastAction || 'Tap a piece to see legal moves.'}
+            chess={chess}
+            myUid={myUid}
+            boardTheme={roomSettings?.boardTheme}
+            lastAction={chess?.lastAction || arcade?.lastAction || 'Tap a piece to see legal moves.'}
             isMyTurn={isMyTurn}
             myColor={myChessColor}
             activeTurnColor={activeChessColor}

@@ -66,7 +66,7 @@ export function NotificationsDrawer({
 
     const q = query(
       collection(db, 'notifications'),
-      where('recipientId', '==', rivoUser.uid),
+      where('userId', '==', rivoUser.uid),
       orderBy('createdAt', 'desc'),
       limit(30),
     );

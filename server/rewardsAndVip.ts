@@ -77,9 +77,9 @@ export function calculateReceiverCharm(
 }
 
 /**
- * Draws a single server-side CSPRNG whole-number RIVO Coin return for a gift send:
- * uniform random integer between floor(totalPrice * coinReturnMinPct) and floor(totalPrice * coinReturnMaxPct),
- * then clamped to the hard maximum coinReturnMaxPerSend (5,000).
+ * Calculates the exact, transparent, deterministic server-authorized RIVO Coin return
+ * for a gift send: fixed 35% of totalPrice for gifts priced > 50 coins, capped at
+ * coinReturnMaxPerSend (5,000) and strictly less than totalPrice. Zero random payouts.
  */
 export function rollServerGiftReturnCoins(
   totalPrice: number,
@@ -91,19 +91,14 @@ export function rollServerGiftReturnCoins(
   if (effectiveUnitPrice <= 50 || safeTotal <= 50) return 0;
 
   const bounds = calculateGiftReturnBounds(safeTotal, effectiveUnitPrice);
-  if (!bounds.coinReturnEligible || bounds.maxCoins <= 0 || bounds.rawMaxCoins <= 0) {
+  if (!bounds.coinReturnEligible || bounds.fixedCoins <= 0) {
     return 0;
   }
-  const rawDraw =
-    bounds.rawMaxCoins > bounds.rawMinCoins
-      ? crypto.randomInt(bounds.rawMinCoins, bounds.rawMaxCoins + 1)
-      : bounds.rawMinCoins;
-  // Guarantee returned coins are strictly less than the gift price and within maxPerSend
-  return Math.min(bounds.maxPerSend, Math.max(0, safeTotal - 1), Math.max(0, rawDraw));
+  return Math.min(bounds.maxPerSend, Math.max(0, safeTotal - 1), Math.max(0, bounds.fixedCoins));
 }
 
 /**
- * Draws the server-side random Receiver RIVO Coins return for a gift + quantity.
+ * Calculates the deterministic Receiver RIVO Coins return for a gift + quantity.
  */
 export function calculateReceiverCoinReward(
   gift: Pick<GiftItem, 'id' | 'price'>,

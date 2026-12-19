@@ -68,8 +68,8 @@ export const GAME_PLATFORM_FEE_RATE = 0.1; // 10% platform fee on Paid Mode priz
 export const GAME_MODE_RULES = {
   free: {
     practiceOnly: true,
-    allowBots: true,
-    botLabel: 'Practice',
+    allowBots: false,
+    botLabel: 'Real Players',
     allowCoinEntry: false,
     allowCoinRewards: false,
     grantXpAndDailyTasks: true,
@@ -473,9 +473,9 @@ export const PLAY_TOGETHER_GAMES: PlayTogetherGameSpec[] = [
     tagline: 'Find the impostor aboard the starship',
     description:
       'Complete ship repairs with your crew, call emergency meetings, and expose the traitor before systems fail.',
-    minPlayers: 6,
+    minPlayers: 4,
     maxPlayers: 10,
-    playersLabel: '6–10 Players',
+    playersLabel: '4–10 Players',
     featured: true,
     playable: true,
     isBoardGame: false,
@@ -718,144 +718,357 @@ export function getPlayTogetherGame(id: string): PlayTogetherGameSpec | undefine
   return PLAY_TOGETHER_GAME_MAP[id as PlayTogetherGameId];
 }
 
+export interface CentralGameRule {
+  enabled: boolean;
+  minPlayers: number;
+  maxPlayers: number;
+  turnTimeoutSec: number;
+  offlineForfeitSec: number;
+  pauseAllowed: boolean;
+  defaultVisibility?: 'PUBLIC' | 'PRIVATE';
+  allowPrivate?: boolean;
+  allowPublic?: boolean;
+  matchDurationSec?: number;
+  voiceEnabled?: boolean;
+  allowedModes?: string[];
+}
+
+export const DEFAULT_CENTRAL_GAME_RULES: Record<string, CentralGameRule> =
+  PLAY_TOGETHER_GAMES.reduce((acc, g) => {
+    acc[g.id] = {
+      enabled: g.playable,
+      minPlayers: g.minPlayers,
+      maxPlayers: g.maxPlayers,
+      turnTimeoutSec: g.defaultTimeLimitSec || LUDO_RULES_CONFIG.turnTimeoutSec,
+      offlineForfeitSec: LUDO_RULES_CONFIG.offlineForfeitSec,
+      pauseAllowed: true,
+      defaultVisibility: 'PUBLIC',
+      allowPrivate: true,
+      allowPublic: true,
+      matchDurationSec: g.id === 'chess_duel' ? 300 : g.id === 'kart_smash' ? 240 : 600,
+      voiceEnabled: true,
+      allowedModes: ['FREE', 'PAID'],
+    };
+    return acc;
+  }, {} as Record<string, CentralGameRule>);
+
+export function getResolvedGameRule(
+  gameId: string,
+  gameConfig?: { gameRules?: Record<string, Partial<CentralGameRule>>; voiceChatGlobalEnabled?: boolean } | null
+): CentralGameRule {
+  const spec = getPlayTogetherGame(gameId);
+  const base: CentralGameRule = DEFAULT_CENTRAL_GAME_RULES[gameId] || {
+    enabled: spec ? spec.playable : true,
+    minPlayers: spec?.minPlayers ?? 2,
+    maxPlayers: spec?.maxPlayers ?? 4,
+    turnTimeoutSec: spec?.defaultTimeLimitSec ?? LUDO_RULES_CONFIG.turnTimeoutSec,
+    offlineForfeitSec: LUDO_RULES_CONFIG.offlineForfeitSec,
+    pauseAllowed: true,
+    defaultVisibility: 'PUBLIC',
+    allowPrivate: true,
+    allowPublic: true,
+    matchDurationSec: 600,
+    voiceEnabled: true,
+    allowedModes: ['FREE', 'PAID'],
+  };
+  const override = gameConfig?.gameRules?.[gameId];
+  const globalVoice =
+    typeof gameConfig?.voiceChatGlobalEnabled === 'boolean'
+      ? gameConfig.voiceChatGlobalEnabled
+      : true;
+  if (!override) {
+    return {
+      ...base,
+      voiceEnabled: Boolean(globalVoice && base.voiceEnabled !== false),
+    };
+  }
+  const minPlayers = Math.max(2, Math.min(10, Math.floor(Number(override.minPlayers) || base.minPlayers)));
+  const maxPlayers = Math.max(minPlayers, Math.min(10, Math.floor(Number(override.maxPlayers) || base.maxPlayers)));
+  return {
+    enabled: typeof override.enabled === 'boolean' ? override.enabled : base.enabled,
+    minPlayers,
+    maxPlayers,
+    turnTimeoutSec: Math.max(10, Math.min(120, Math.floor(Number(override.turnTimeoutSec) || base.turnTimeoutSec))),
+    offlineForfeitSec: Math.max(15, Math.min(180, Math.floor(Number(override.offlineForfeitSec) || base.offlineForfeitSec))),
+    pauseAllowed: typeof override.pauseAllowed === 'boolean' ? override.pauseAllowed : base.pauseAllowed,
+    defaultVisibility: override.defaultVisibility === 'PRIVATE' ? 'PRIVATE' : 'PUBLIC',
+    allowPrivate: typeof override.allowPrivate === 'boolean' ? override.allowPrivate : true,
+    allowPublic: typeof override.allowPublic === 'boolean' ? override.allowPublic : true,
+    matchDurationSec: Math.max(60, Math.min(3600, Math.floor(Number(override.matchDurationSec) || base.matchDurationSec || 600))),
+    voiceEnabled: Boolean(globalVoice && (typeof override.voiceEnabled === 'boolean' ? override.voiceEnabled : true)),
+    allowedModes: Array.isArray(override.allowedModes) && override.allowedModes.length > 0 ? override.allowedModes : ['FREE', 'PAID'],
+  };
+}
+
+/* ============================================================================
+ * UPGRADED GAME MODE, TRACK, LOCATION & THEME CATALOGS
+ * ============================================================================ */
+
+export interface KartTrackThemeSpec {
+  id: 'golden_circuit' | 'neon_harbor' | 'cyber_canyon';
+  name: string;
+  subtitle: string;
+  skyTop: string;
+  skyHorizon: string;
+  fogHex: number;
+  fogDensity: number;
+  roadTint: number;
+  curbPrimary: string;
+  curbSecondary: string;
+  groundHex: number;
+  lampGlowHex: number;
+  sunLightHex: number;
+  sunIntensity: number;
+}
+
+export const KART_TRACK_CATALOG: KartTrackThemeSpec[] = [
+  {
+    id: 'golden_circuit',
+    name: 'Golden-Hour City',
+    subtitle: 'Sunlit metropolitan grand prix circuit',
+    skyTop: '#131d3b',
+    skyHorizon: '#df7e4d',
+    fogHex: 0xd98758,
+    fogDensity: 0.0028,
+    roadTint: 0xffffff,
+    curbPrimary: '#dc2626',
+    curbSecondary: '#f8fafc',
+    groundHex: 0x3a4735,
+    lampGlowHex: 0xfdba74,
+    sunLightHex: 0xffc88a,
+    sunIntensity: 2.35,
+  },
+  {
+    id: 'neon_harbor',
+    name: 'Neon Harbor',
+    subtitle: 'Midnight waterfront with electric cyan apex curbs',
+    skyTop: '#060c1f',
+    skyHorizon: '#0e7490',
+    fogHex: 0x0b253c,
+    fogDensity: 0.0036,
+    roadTint: 0xd8e8f8,
+    curbPrimary: '#06b6d4',
+    curbSecondary: '#f8fafc',
+    groundHex: 0x162436,
+    lampGlowHex: 0x38bdf8,
+    sunLightHex: 0x7dd3fc,
+    sunIntensity: 1.85,
+  },
+  {
+    id: 'cyber_canyon',
+    name: 'Cyber Canyon',
+    subtitle: 'Dusk crimson desert & violet speedway strips',
+    skyTop: '#1e1035',
+    skyHorizon: '#db2777',
+    fogHex: 0x4c1d45,
+    fogDensity: 0.0032,
+    roadTint: 0xf0dce8,
+    curbPrimary: '#a855f7',
+    curbSecondary: '#fde047',
+    groundHex: 0x452424,
+    lampGlowHex: 0xf472b6,
+    sunLightHex: 0xfda4af,
+    sunIntensity: 2.05,
+  },
+];
+
+export type KartPowerupType = 'TURBO' | 'SHIELD' | 'SHOCKWAVE';
+
+export const KART_POWERUP_CATALOG: Record<
+  KartPowerupType,
+  { id: KartPowerupType; name: string; description: string; color: string; durationMs: number }
+> = {
+  TURBO: {
+    id: 'TURBO',
+    name: 'Hyper Turbo',
+    description: 'Instant top-speed surge with golden exhaust flame.',
+    color: '#F59E0B',
+    durationMs: 3200,
+  },
+  SHIELD: {
+    id: 'SHIELD',
+    name: 'Aegis Shield',
+    description: 'Blocks shockwaves and wall slowdowns for 5 seconds.',
+    color: '#38BDF8',
+    durationMs: 5000,
+  },
+  SHOCKWAVE: {
+    id: 'SHOCKWAVE',
+    name: 'Pulse Shockwave',
+    description: 'Fires a sonic ring that briefly slows nearby rival racers.',
+    color: '#A855F7',
+    durationMs: 1800,
+  },
+};
+
+export interface ChessTimeControlSpec {
+  id: 'BULLET_1M' | 'BLITZ_3M' | 'BLITZ_5M' | 'RAPID_10M' | 'CLASSICAL_30M';
+  label: string;
+  initialSec: number;
+  incrementSec: number;
+}
+
+export const CHESS_TIME_CONTROLS: ChessTimeControlSpec[] = [
+  { id: 'BULLET_1M', label: '1 min Bullet', initialSec: 60, incrementSec: 1 },
+  { id: 'BLITZ_3M', label: '3 min Blitz', initialSec: 180, incrementSec: 2 },
+  { id: 'BLITZ_5M', label: '5 min Blitz', initialSec: 300, incrementSec: 3 },
+  { id: 'RAPID_10M', label: '10 min Rapid', initialSec: 600, incrementSec: 5 },
+  { id: 'CLASSICAL_30M', label: '30 min Classical', initialSec: 1800, incrementSec: 0 },
+];
+
+export const BOARD_THEME_CATALOG = [
+  { id: 'classic_emerald', name: 'Royal Emerald', accent: '#10B981' },
+  { id: 'tournament_blue', name: 'Championship Blue', accent: '#0EA5E9' },
+  { id: 'crimson_velvet', name: 'Crimson Lounge', accent: '#E11D48' },
+  { id: 'rosewood_gold', name: 'Classic Rosewood', accent: '#F59E0B' },
+] as const;
+
+export interface FishingLocationSpec {
+  id: 'coral_lagoon' | 'midnight_trench' | 'golden_bay';
+  name: string;
+  description: string;
+  accentHex: string;
+  rareBonusPct: number;
+}
+
+export const FISHING_LOCATION_CATALOG: FishingLocationSpec[] = [
+  {
+    id: 'coral_lagoon',
+    name: 'Coral Lagoon',
+    description: 'Clear turquoise reef teeming with vibrant reef fish.',
+    accentHex: '#06B6D4',
+    rareBonusPct: 0,
+  },
+  {
+    id: 'midnight_trench',
+    name: 'Midnight Trench',
+    description: 'Deep bioluminescent abyss with boosted Rare & Epic odds.',
+    accentHex: '#6366F1',
+    rareBonusPct: 4,
+  },
+  {
+    id: 'golden_bay',
+    name: 'Golden Sunset Bay',
+    description: 'Shimmering trophy bay known for Mythic Golden Koi.',
+    accentHex: '#F59E0B',
+    rareBonusPct: 6,
+  },
+];
+
+export interface FishingRodSpec {
+  id: 'bamboo' | 'carbon' | 'royal_harpoon';
+  name: string;
+  pointsMultiplier: number;
+  sweetSpotBonusPct: number;
+  color: string;
+}
+
+export const FISHING_ROD_CATALOG: FishingRodSpec[] = [
+  { id: 'bamboo', name: 'Bamboo Rod', pointsMultiplier: 1.0, sweetSpotBonusPct: 0, color: '#D97706' },
+  { id: 'carbon', name: 'Carbon Cast', pointsMultiplier: 1.15, sweetSpotBonusPct: 5, color: '#38BDF8' },
+  { id: 'royal_harpoon', name: 'Royal Harpoon', pointsMultiplier: 1.3, sweetSpotBonusPct: 10, color: '#F5C542' },
+];
+
+export type FishRarity = 'COMMON' | 'UNCOMMON' | 'RARE' | 'EPIC' | 'MYTHIC';
+
+export interface FishSpeciesSpec {
+  id: string;
+  name: string;
+  rarity: FishRarity;
+  basePoints: number;
+  oddsPct: number;
+  weightKgMin: number;
+  weightKgMax: number;
+  color: string;
+  locations: ('coral_lagoon' | 'midnight_trench' | 'golden_bay')[];
+}
+
+export const FISHING_SPECIES_CATALOG: FishSpeciesSpec[] = [
+  { id: 'clownfish', name: 'Neon Clownfish', rarity: 'COMMON', basePoints: 20, oddsPct: 29, weightKgMin: 0.4, weightKgMax: 1.2, color: '#FB923C', locations: ['coral_lagoon', 'golden_bay'] },
+  { id: 'lantern_minnow', name: 'Abyssal Lanternfish', rarity: 'COMMON', basePoints: 22, oddsPct: 29, weightKgMin: 0.5, weightKgMax: 1.5, color: '#60A5FA', locations: ['midnight_trench', 'coral_lagoon'] },
+  { id: 'sapphire_tang', name: 'Sapphire Tang', rarity: 'UNCOMMON', basePoints: 35, oddsPct: 15, weightKgMin: 1.1, weightKgMax: 2.8, color: '#38BDF8', locations: ['coral_lagoon', 'golden_bay'] },
+  { id: 'pearl_puffer', name: 'Pearl Puffer', rarity: 'UNCOMMON', basePoints: 38, oddsPct: 10, weightKgMin: 1.3, weightKgMax: 3.2, color: '#FDE047', locations: ['coral_lagoon', 'midnight_trench', 'golden_bay'] },
+  { id: 'coral_snapper', name: 'Crimson Snapper', rarity: 'RARE', basePoints: 55, oddsPct: 7, weightKgMin: 2.8, weightKgMax: 6.4, color: '#F43F5E', locations: ['coral_lagoon', 'golden_bay'] },
+  { id: 'violet_stingray', name: 'Nebula Manta Ray', rarity: 'RARE', basePoints: 60, oddsPct: 5, weightKgMin: 6.0, weightKgMax: 14.0, color: '#A855F7', locations: ['midnight_trench', 'coral_lagoon'] },
+  { id: 'crystal_marlin', name: 'Crystal Sail Marlin', rarity: 'EPIC', basePoints: 95, oddsPct: 4, weightKgMin: 18.0, weightKgMax: 42.0, color: '#22D3EE', locations: ['coral_lagoon', 'midnight_trench', 'golden_bay'] },
+  { id: 'golden_koi_king', name: 'Golden Koi Sovereign', rarity: 'MYTHIC', basePoints: 160, oddsPct: 1, weightKgMin: 24.0, weightKgMax: 58.0, color: '#F5C542', locations: ['coral_lagoon', 'midnight_trench', 'golden_bay'] },
+];
+
+export const FISHING_RARITY_ODDS_DISPLAY: { rarity: FishRarity; pct: number; color: string }[] = [
+  { rarity: 'COMMON', pct: 58, color: '#94A3B8' },
+  { rarity: 'UNCOMMON', pct: 25, color: '#34D399' },
+  { rarity: 'RARE', pct: 12, color: '#38BDF8' },
+  { rarity: 'EPIC', pct: 4, color: '#A855F7' },
+  { rarity: 'MYTHIC', pct: 1, color: '#F5C542' },
+];
+
+export const QUIZ_CATEGORIES = [
+  'General Knowledge',
+  'Science',
+  'Mathematics',
+  'Sports',
+  'Technology',
+  'Entertainment',
+] as const;
+
+export const QUIZ_DIFFICULTIES = ['ALL', 'EASY', 'MEDIUM', 'HARD'] as const;
+
 export interface QuizBattleQuestion {
   id: string;
   category: string;
+  difficulty?: 'EASY' | 'MEDIUM' | 'HARD';
   prompt: string;
   options: [string, string, string, string];
   correctIndex: 0 | 1 | 2 | 3;
 }
 
 export const QUIZ_BATTLE_QUESTIONS: QuizBattleQuestion[] = [
-  {
-    id: 'q1',
-    category: 'Space',
-    prompt: 'Which planet in our solar system has the most prominent icy ring system?',
-    options: ['Mars', 'Saturn', 'Venus', 'Mercury'],
-    correctIndex: 1,
-  },
-  {
-    id: 'q2',
-    category: 'Geography',
-    prompt: 'Which country is home to Mount Fuji?',
-    options: ['South Korea', 'Thailand', 'Japan', 'Indonesia'],
-    correctIndex: 2,
-  },
-  {
-    id: 'q3',
-    category: 'Science',
-    prompt: 'What is the chemical symbol for Gold?',
-    options: ['Gd', 'Go', 'Ag', 'Au'],
-    correctIndex: 3,
-  },
-  {
-    id: 'q4',
-    category: 'Games',
-    prompt: 'How many squares are on a standard chessboard?',
-    options: ['48', '64', '72', '81'],
-    correctIndex: 1,
-  },
-  {
-    id: 'q5',
-    category: 'Music',
-    prompt: 'How many strings does a standard acoustic guitar have?',
-    options: ['4', '5', '6', '8'],
-    correctIndex: 2,
-  },
-  {
-    id: 'q6',
-    category: 'World',
-    prompt: 'Which ocean is the largest and deepest on Earth?',
-    options: ['Atlantic Ocean', 'Indian Ocean', 'Pacific Ocean', 'Arctic Ocean'],
-    correctIndex: 2,
-  },
-  {
-    id: 'q7',
-    category: 'Tech',
-    prompt: 'What does "HTTP" stand for on the web?',
-    options: [
-      'HyperText Transfer Protocol',
-      'High Tech Transmission Path',
-      'Hyperlink Tracking Tool Process',
-      'Host Terminal Transfer Portal',
-    ],
-    correctIndex: 0,
-  },
-  {
-    id: 'q8',
-    category: 'Nature',
-    prompt: 'Which land animal is the fastest sprinter in the world?',
-    options: ['Pronghorn', 'Cheetah', 'Greyhound', 'Lion'],
-    correctIndex: 1,
-  },
-  {
-    id: 'q9',
-    category: 'Cinema',
-    prompt: 'Which animated studio created "Spirited Away" and "My Neighbor Totoro"?',
-    options: ['Pixar', 'DreamWorks', 'Studio Ghibli', 'Illumination'],
-    correctIndex: 2,
-  },
-  {
-    id: 'q10',
-    category: 'Sports',
-    prompt: 'In cricket, how many runs are awarded when the ball crosses the boundary without bouncing?',
-    options: ['4', '5', '6', '8'],
-    correctIndex: 2,
-  },
-  {
-    id: 'q11',
-    category: 'Science',
-    prompt: 'Which gas do plants primarily absorb from the atmosphere for photosynthesis?',
-    options: ['Oxygen', 'Nitrogen', 'Carbon Dioxide', 'Helium'],
-    correctIndex: 2,
-  },
-  {
-    id: 'q12',
-    category: 'Geography',
-    prompt: 'What is the capital city of Australia?',
-    options: ['Sydney', 'Melbourne', 'Canberra', 'Perth'],
-    correctIndex: 2,
-  },
-  {
-    id: 'q13',
-    category: 'History',
-    prompt: 'In which city were the ancient Pyramids of Giza built?',
-    options: ['Cairo / Giza', 'Athens', 'Rome', 'Babylon'],
-    correctIndex: 0,
-  },
-  {
-    id: 'q14',
-    category: 'Food',
-    prompt: 'Which spice gives traditional Indian curry its bright golden-yellow color?',
-    options: ['Cinnamon', 'Turmeric', 'Cardamom', 'Clove'],
-    correctIndex: 1,
-  },
-  {
-    id: 'q15',
-    category: 'Space',
-    prompt: 'Roughly how long does sunlight take to travel from the Sun to Earth?',
-    options: ['8 seconds', '8 minutes', '8 hours', '8 days'],
-    correctIndex: 1,
-  },
-  {
-    id: 'q16',
-    category: 'Math',
-    prompt: 'What is the value of 12 × 12?',
-    options: ['124', '132', '144', '156'],
-    correctIndex: 2,
-  },
-  {
-    id: 'q17',
-    category: 'Nature',
-    prompt: 'How many hearts does an octopus have?',
-    options: ['1', '2', '3', '4'],
-    correctIndex: 2,
-  },
-  {
-    id: 'q18',
-    category: 'Games',
-    prompt: 'In classic Ludo, what dice number usually lets you bring a token out of the home yard?',
-    options: ['1', '3', '5', '6'],
-    correctIndex: 3,
-  },
+  // General Knowledge
+  { id: 'gk1', category: 'General Knowledge', difficulty: 'EASY', prompt: 'Which country is home to Mount Fuji?', options: ['South Korea', 'Thailand', 'Japan', 'Indonesia'], correctIndex: 2 },
+  { id: 'gk2', category: 'General Knowledge', difficulty: 'EASY', prompt: 'Which ocean is the largest and deepest on Earth?', options: ['Atlantic Ocean', 'Indian Ocean', 'Pacific Ocean', 'Arctic Ocean'], correctIndex: 2 },
+  { id: 'gk3', category: 'General Knowledge', difficulty: 'MEDIUM', prompt: 'What is the capital city of Australia?', options: ['Sydney', 'Melbourne', 'Canberra', 'Perth'], correctIndex: 2 },
+  { id: 'gk4', category: 'General Knowledge', difficulty: 'MEDIUM', prompt: 'Which spice gives traditional Indian curry its bright golden color?', options: ['Cinnamon', 'Turmeric', 'Cardamom', 'Clove'], correctIndex: 1 },
+  { id: 'gk5', category: 'General Knowledge', difficulty: 'HARD', prompt: 'Which strait separates Europe from Africa at its narrowest point?', options: ['Strait of Malacca', 'Strait of Gibraltar', 'Bering Strait', 'Bosphorus Strait'], correctIndex: 1 },
+  { id: 'gk6', category: 'General Knowledge', difficulty: 'HARD', prompt: 'In what year was the United Nations Charter signed in San Francisco?', options: ['1919', '1945', '1952', '1961'], correctIndex: 1 },
+
+  // Science
+  { id: 'sc1', category: 'Science', difficulty: 'EASY', prompt: 'What is the chemical symbol for Gold?', options: ['Gd', 'Go', 'Ag', 'Au'], correctIndex: 3 },
+  { id: 'sc2', category: 'Science', difficulty: 'EASY', prompt: 'Which planet in our solar system has the most prominent icy ring system?', options: ['Mars', 'Saturn', 'Venus', 'Mercury'], correctIndex: 1 },
+  { id: 'sc3', category: 'Science', difficulty: 'MEDIUM', prompt: 'Which gas do plants primarily absorb for photosynthesis?', options: ['Oxygen', 'Nitrogen', 'Carbon Dioxide', 'Helium'], correctIndex: 2 },
+  { id: 'sc4', category: 'Science', difficulty: 'MEDIUM', prompt: 'Roughly how long does sunlight take to travel from the Sun to Earth?', options: ['8 seconds', '8 minutes', '8 hours', '8 days'], correctIndex: 1 },
+  { id: 'sc5', category: 'Science', difficulty: 'HARD', prompt: 'How many hearts does an octopus possess?', options: ['1', '2', '3', '4'], correctIndex: 2 },
+  { id: 'sc6', category: 'Science', difficulty: 'HARD', prompt: 'What subatomic particle carries no electric charge inside an atomic nucleus?', options: ['Proton', 'Electron', 'Neutron', 'Positron'], correctIndex: 2 },
+
+  // Mathematics
+  { id: 'ma1', category: 'Mathematics', difficulty: 'EASY', prompt: 'What is the value of 12 × 12?', options: ['124', '132', '144', '156'], correctIndex: 2 },
+  { id: 'ma2', category: 'Mathematics', difficulty: 'EASY', prompt: 'How many degrees are in the interior angles of any triangle?', options: ['90°', '180°', '270°', '360°'], correctIndex: 1 },
+  { id: 'ma3', category: 'Mathematics', difficulty: 'MEDIUM', prompt: 'What is the only even prime number?', options: ['0', '2', '4', '6'], correctIndex: 1 },
+  { id: 'ma4', category: 'Mathematics', difficulty: 'MEDIUM', prompt: 'What is 15% of 200?', options: ['20', '25', '30', '35'], correctIndex: 2 },
+  { id: 'ma5', category: 'Mathematics', difficulty: 'HARD', prompt: 'What is the next number in the Fibonacci sequence: 1, 1, 2, 3, 5, 8, 13, ...?', options: ['18', '20', '21', '24'], correctIndex: 2 },
+  { id: 'ma6', category: 'Mathematics', difficulty: 'HARD', prompt: 'What is the square root of 289?', options: ['16', '17', '18', '19'], correctIndex: 1 },
+
+  // Sports
+  { id: 'sp1', category: 'Sports', difficulty: 'EASY', prompt: 'In cricket, how many runs are awarded when the ball crosses the boundary without bouncing?', options: ['4', '5', '6', '8'], correctIndex: 2 },
+  { id: 'sp2', category: 'Sports', difficulty: 'EASY', prompt: 'How many players are on the pitch for one football (soccer) team at kickoff?', options: ['9', '10', '11', '12'], correctIndex: 2 },
+  { id: 'sp3', category: 'Sports', difficulty: 'MEDIUM', prompt: 'How many squares are on a standard tournament chessboard?', options: ['48', '64', '72', '81'], correctIndex: 1 },
+  { id: 'sp4', category: 'Sports', difficulty: 'MEDIUM', prompt: 'Which Grand Slam tennis tournament is played on grass courts?', options: ['French Open', 'US Open', 'Wimbledon', 'Australian Open'], correctIndex: 2 },
+  { id: 'sp5', category: 'Sports', difficulty: 'HARD', prompt: 'In standard 8-ball pool, which numbered ball is black?', options: ['7-ball', '8-ball', '9-ball', '15-ball'], correctIndex: 1 },
+  { id: 'sp6', category: 'Sports', difficulty: 'HARD', prompt: 'Which nation has won the most FIFA World Cup titles?', options: ['Germany', 'Argentina', 'Italy', 'Brazil'], correctIndex: 3 },
+
+  // Technology
+  { id: 'te1', category: 'Technology', difficulty: 'EASY', prompt: 'What does "HTTP" stand for on the World Wide Web?', options: ['HyperText Transfer Protocol', 'High Tech Transmission Path', 'Hyperlink Tracking Tool Process', 'Host Terminal Transfer Portal'], correctIndex: 0 },
+  { id: 'te2', category: 'Technology', difficulty: 'EASY', prompt: 'How many bits make up one byte?', options: ['4', '8', '16', '32'], correctIndex: 1 },
+  { id: 'te3', category: 'Technology', difficulty: 'MEDIUM', prompt: 'Which data structure operates strictly in Last-In, First-Out (LIFO) order?', options: ['Queue', 'Stack', 'Hash Map', 'Linked List'], correctIndex: 1 },
+  { id: 'te4', category: 'Technology', difficulty: 'MEDIUM', prompt: 'Which protocol secures web traffic with encryption over HTTPS?', options: ['FTP', 'SMTP', 'TLS / SSL', 'ARP'], correctIndex: 2 },
+  { id: 'te5', category: 'Technology', difficulty: 'HARD', prompt: 'What time complexity describes binary search on a sorted array of N items?', options: ['O(1)', 'O(log N)', 'O(N)', 'O(N log N)'], correctIndex: 1 },
+  { id: 'te6', category: 'Technology', difficulty: 'HARD', prompt: 'Which year was the original Ethernet IEEE 802.3 standard published?', options: ['1973', '1983', '1991', '1995'], correctIndex: 1 },
+
+  // Entertainment
+  { id: 'en1', category: 'Entertainment', difficulty: 'EASY', prompt: 'Which animated studio created "Spirited Away" and "My Neighbor Totoro"?', options: ['Pixar', 'DreamWorks', 'Studio Ghibli', 'Illumination'], correctIndex: 2 },
+  { id: 'en2', category: 'Entertainment', difficulty: 'EASY', prompt: 'How many strings does a standard acoustic guitar have?', options: ['4', '5', '6', '8'], correctIndex: 2 },
+  { id: 'en3', category: 'Entertainment', difficulty: 'MEDIUM', prompt: 'Which instrument belongs to the woodwind family despite being made of brass?', options: ['Trumpet', 'Trombone', 'Saxophone', 'French Horn'], correctIndex: 2 },
+  { id: 'en4', category: 'Entertainment', difficulty: 'MEDIUM', prompt: 'Which fictional kingdom is the main setting of "Black Panther"?', options: ['Genosha', 'Wakanda', 'Sokovia', 'Atlantis'], correctIndex: 1 },
+  { id: 'en5', category: 'Entertainment', difficulty: 'HARD', prompt: 'In music theory, what interval spans 7 semitones above the root note?', options: ['Perfect Fourth', 'Tritone', 'Perfect Fifth', 'Major Sixth'], correctIndex: 2 },
+  { id: 'en6', category: 'Entertainment', difficulty: 'HARD', prompt: 'Which film won the very first Academy Award for Best Animated Feature?', options: ['Monsters, Inc.', 'Shrek', 'Spirited Away', 'Finding Nemo'], correctIndex: 1 },
 ];
+

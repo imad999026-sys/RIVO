@@ -2,8 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowUpRight,
+  ChevronLeft,
+  ChevronRight,
   Crown,
-  Eye,
   Flame,
   Flower2,
   Gem,
@@ -34,7 +35,7 @@ import { BIG_GIFT_CONFIG } from '../config/bigGiftConfig';
 import { RivoAvatar, getGiftArtwork } from './RivoBrand';
 import { CoinIcon } from './CoinIcon';
 import { GiftArtworkView } from './MappedAssetArt';
-import { GiftParticleCanvas } from './GiftParticleCanvas';
+import { Gift3DStageCanvas, resolveGiftStageDurationMs } from './Gift3DStageCanvas';
 import type {
   CharmTier,
   GiftAnimationTier,
@@ -582,365 +583,89 @@ function getTierDurationMs(tier5: GiftAnimationTier5, isShort: boolean): number 
 
 function SingleGiftAnimationStage({
   item,
-  staggerSlot,
   isTabVisible,
   lowGraphics,
   onComplete,
+  replayKey = 0,
   forceFullShowcase = false,
   zIndexOverride,
 }: {
   item: ActiveGiftVisual;
-  staggerSlot: number;
   isTabVisible: boolean;
   lowGraphics: boolean;
   onComplete: (id: string) => void;
+  replayKey?: number;
   forceFullShowcase?: boolean;
   zIndexOverride?: string;
 }) {
-  const tier5 = forceFullShowcase
-    ? item.gift.price >= 50_000
-      ? 'SERVER_EPIC'
-      : item.gift.price >= 1_000
-        ? 'FULLSCREEN_CINEMATIC'
-        : 'LARGE_PARTICLES'
-    : resolveTier5(item);
+  const tier5 = resolveTier5(item);
   const spec = resolveGiftCatalogSpec(item.gift);
-  const giftCategory = spec?.category || item.gift.category || 'Classic';
-  const motionKey = resolveMotionKey(item.gift);
-  const isFullScreen = tier5 === 'FULLSCREEN_CINEMATIC' || tier5 === 'SERVER_EPIC';
-  const isLarge = tier5 === 'LARGE_PARTICLES';
-  const isMedium = tier5 === 'MEDIUM_CENTER';
-  const isSmallFloat = tier5 === 'SMALL_FLOAT' && !forceFullShowcase;
-  const isShort = Boolean(item.isShortCombo);
-  const accentColor = spec?.accentColor || item.gift.accentColor || '#F5C451';
-  const secondaryColor =
-    giftCategory === 'Cosmic'
-      ? '#C084FC'
-      : giftCategory === 'Royal'
-        ? '#FDE047'
-        : giftCategory === 'Luxury'
-          ? '#F59E0B'
-          : '#38BDF8';
-  const needsShake = motionKey === 'crimson_fire_lion' && !lowGraphics;
-  const needsFlash = motionKey === 'ruby_jet' && !lowGraphics;
-  const durationMs = forceFullShowcase ? Math.max(3200, getTierDurationMs(tier5, false)) : getTierDurationMs(tier5, isShort);
-  const durationSec = durationMs / 1000;
-  const heroPreset = getHeroMotionPreset(motionKey, isFullScreen);
+  const isShort = Boolean(item.isShortCombo) && !forceFullShowcase;
+  const durationMs = resolveGiftStageDurationMs(
+    item.gift,
+    isShort,
+    forceFullShowcase ? resolveGiftAnimationTier5(Number(item.gift?.price || 0)) : tier5
+  );
+  const completedRef = useRef(false);
+
+  const finishOnce = React.useCallback(() => {
+    if (completedRef.current) return;
+    completedRef.current = true;
+    onComplete(item.id);
+  }, [item.id, onComplete]);
+
+  useEffect(() => {
+    completedRef.current = false;
+  }, [item.id, replayKey]);
 
   useEffect(() => {
     if (!isTabVisible) return;
-    // Play SFX for every non-staggered unit or every 2nd overlapping small unit so rapid x99 stays crisp
-    if (!isSmallFloat || staggerSlot === 0 || (item.unitIndex || 1) % 2 === 1) {
-      playTieredGiftSfx({
-        tier: tier5,
-        sound: spec?.sound || null,
-        shortCombo: isShort || staggerSlot > 0,
-        customSoundUrl: item.gift.soundUrl || null,
-      });
-    }
-    const timer = window.setTimeout(() => onComplete(item.id), durationMs);
-    return () => window.clearTimeout(timer);
-  }, [
-    item.id,
-    item.unitIndex,
-    item.gift.soundUrl,
-    tier5,
-    spec?.sound,
-    isShort,
-    isSmallFloat,
-    staggerSlot,
-    durationMs,
-    onComplete,
-    isTabVisible,
-  ]);
+    playTieredGiftSfx({
+      tier: tier5,
+      sound: spec?.sound || null,
+      shortCombo: isShort,
+      customSoundUrl: item.gift.soundUrl || null,
+    });
+    // Safety watchdog so queue can never hang if WebGL is throttled in background
+    const watchdog = window.setTimeout(finishOnce, durationMs + 700);
+    return () => window.clearTimeout(watchdog);
+  }, [item.id, replayKey, item.gift.soundUrl, tier5, spec?.sound, isShort, durationMs, isTabVisible, finishOnce]);
 
-  // For Tier 1 (< 100), launch smoothly from Send button origin toward receiver seat with subtle fan-out
-  const sendOrigin =
-    typeof window !== 'undefined'
-      ? (window as unknown as { __rivoGiftSendOrigin?: { x: number; y: number } })
-          .__rivoGiftSendOrigin
-      : undefined;
-  const fanIndex = ((item.unitIndex ?? staggerSlot + 1) - 1) % 5;
-  const fanSpreadX = (fanIndex - 2) * 28;
-  const startOffsetX =
-    (sendOrigin && typeof window !== 'undefined'
-      ? Math.max(-160, Math.min(160, sendOrigin.x - window.innerWidth * 0.5))
-      : 60) + fanSpreadX * 0.45;
-
-  const resolvedZClass = zIndexOverride || (isFullScreen ? 'z-[58]' : 'z-[45]');
+  const resolvedZClass = zIndexOverride || 'z-[140]';
 
   return (
     <motion.div
-      key={item.id}
+      key={`${item.id}_${replayKey}`}
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      transition={{ duration: 0.18 }}
-      className={`fixed inset-0 pointer-events-none overflow-hidden ${resolvedZClass} ${
-        needsShake ? 'rivo-gift-shake' : ''
-      }`}
+      transition={{ duration: 0.2 }}
+      className={`fixed inset-0 w-screen h-dvh pointer-events-none overflow-hidden ${resolvedZClass}`}
     >
-      {/* TIER 1 (< 100): Small gift art floats up from Send button toward receiver's seat (1.5s) */}
-      {isSmallFloat ? (
-        <div
-          className="absolute inset-0 flex items-end justify-center pb-24"
-          style={lowGraphics ? undefined : { perspective: '900px' }}
-        >
-          {!lowGraphics && staggerSlot === 0 && (
-            <GiftParticleCanvas
-              layer="front"
-              motionKey={motionKey}
-              tier={tier5}
-              paused={!isTabVisible}
-              lowGraphics={lowGraphics}
-            />
-          )}
-          <motion.div
-            initial={{ opacity: 0, x: startOffsetX, y: 24, scale: 0.55, rotateY: -22 }}
-            animate={{
-              opacity: [0, 1, 1, 0],
-              x: [startOffsetX, startOffsetX * 0.4 + fanSpreadX * 0.5, fanSpreadX * 0.65, fanSpreadX * 0.45],
-              y: [24, -100, -255, -355],
-              scale: [0.55, 1.1, 1.0, 0.78],
-              rotateY: [-22, 14, -10, 12],
-            }}
-            transition={{
-              duration: durationSec,
-              times: [0, 0.24, 0.76, 1],
-              ease: [0.22, 1, 0.36, 1],
-            }}
-            style={lowGraphics ? undefined : { transformStyle: 'preserve-3d' }}
-            className="w-20 h-20 flex items-center justify-center bg-transparent"
-          >
-            <GiftStageMedia
-              gift={item.gift}
-              className="drop-shadow-[0_12px_24px_rgba(0,0,0,0.48)]"
-            />
-          </motion.div>
-        </div>
-      ) : (
-        <div
-          className="absolute inset-0 flex items-center justify-center"
-          style={lowGraphics ? undefined : { perspective: '1100px' }}
-        >
-          {/* TIER 4 & 5 / Preview Backdrop + Volumetric Rays */}
-          {(isFullScreen || forceFullShowcase) && (
-            <>
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: forceFullShowcase ? [0, 0.84, 0.82, 0.75] : [0, 0.72, 0.66, 0] }}
-                transition={{ duration: durationSec, times: [0, 0.14, 0.84, 1] }}
-                className="absolute inset-0 bg-slate-950"
-              />
-              {!lowGraphics && (
-                <motion.div
-                  initial={{ opacity: 0, rotate: 0, scale: 0.85 }}
-                  animate={{
-                    opacity: [0, giftCategory === 'Royal' ? 0.5 : 0.4, 0.3, 0],
-                    rotate: 95,
-                    scale: [0.85, 1.15, 1.25],
-                  }}
-                  transition={{ duration: durationSec, ease: 'linear' }}
-                  className="absolute w-[135vmax] h-[135vmax] rounded-full"
-                  style={{
-                    background: `repeating-conic-gradient(from 0deg, ${accentColor}38 0deg 8deg, ${secondaryColor}18 8deg 14deg, transparent 14deg 26deg)`,
-                  }}
-                />
-              )}
-            </>
-          )}
-
-          {/* 3D Tilted Orbital Stage Halo Rings (differentiated by Luxury / Cosmic / Royal) */}
-          {!lowGraphics && (isLarge || isFullScreen) && (
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute flex items-center justify-center"
-              style={{ transformStyle: 'preserve-3d' }}
-            >
-              <div
-                className={`rounded-full border-2 rivo-gift-3d-orbit ${
-                  isFullScreen ? 'w-72 h-72 sm:w-96 sm:h-96' : 'w-56 h-56'
-                }`}
-                style={{
-                  borderColor: `${accentColor}AA`,
-                  boxShadow: `0 0 28px ${accentColor}66, inset 0 0 24px ${accentColor}33`,
-                }}
-              />
-              {(giftCategory === 'Cosmic' || giftCategory === 'Royal' || isFullScreen) && (
-                <div
-                  className={`absolute rounded-full border rivo-gift-3d-orbit-reverse ${
-                    isFullScreen ? 'w-60 h-60 sm:w-80 sm:h-80' : 'w-44 h-44'
-                  }`}
-                  style={{
-                    borderColor: `${secondaryColor}99`,
-                    boxShadow: `0 0 20px ${secondaryColor}55`,
-                  }}
-                />
-              )}
-            </div>
-          )}
-
-          {/* Dual expanding luminous shockwave rings (Tier 2+) */}
-          {!lowGraphics && (
-            <>
-              <motion.div
-                initial={{ opacity: 0, scale: 0.28 }}
-                animate={{
-                  opacity: [0, isFullScreen ? 0.65 : isLarge ? 0.5 : 0.36, 0],
-                  scale: [0.28, isFullScreen ? 2.2 : isLarge ? 1.85 : 1.5],
-                }}
-                transition={{ duration: Math.min(1.4, durationSec * 0.65), ease: [0.16, 1, 0.3, 1] }}
-                className={`absolute rounded-full border-2 ${
-                  isFullScreen ? 'w-72 h-72' : isLarge ? 'w-56 h-56' : 'w-36 h-36'
-                }`}
-                style={{
-                  borderColor: accentColor,
-                  boxShadow: `0 0 28px ${accentColor}66, inset 0 0 20px ${accentColor}33`,
-                }}
-              />
-              {(isLarge || isFullScreen) && (
-                <motion.div
-                  initial={{ opacity: 0, scale: 0.25 }}
-                  animate={{
-                    opacity: [0, 0.45, 0],
-                    scale: [0.25, isFullScreen ? 2.65 : 2.15],
-                  }}
-                  transition={{
-                    duration: Math.min(1.65, durationSec * 0.72),
-                    delay: 0.16,
-                    ease: [0.16, 1, 0.3, 1],
-                  }}
-                  className={`absolute rounded-full border ${
-                    isFullScreen ? 'w-72 h-72' : 'w-56 h-56'
-                  }`}
-                  style={{
-                    borderColor: '#FFFFFF',
-                    boxShadow: `0 0 18px ${accentColor}55`,
-                  }}
-                />
-              )}
-            </>
-          )}
-
-          {/* Volumetric 3D radial aura behind gift */}
-          <motion.div
-            initial={{ opacity: 0, scale: 0.5 }}
-            animate={{
-              opacity: [0, isFullScreen ? 0.78 : isLarge ? 0.6 : 0.45, 0.34, 0],
-              scale: [0.5, 1.2, 1.04, 1.3],
-            }}
-            transition={{ duration: durationSec, times: [0, 0.22, 0.78, 1] }}
-            className={`absolute rounded-full blur-3xl ${
-              isFullScreen ? 'w-80 h-80' : isLarge ? 'w-60 h-60' : 'w-40 h-40'
-            }`}
-            style={{
-              background: `radial-gradient(circle, ${accentColor}AA 0%, ${secondaryColor}40 46%, transparent 76%)`,
-            }}
-          />
-
-          {/* Bright supersonic flash for Ruby Jet */}
-          {needsFlash && (
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: [0, 0.45, 0] }}
-              transition={{ duration: 0.55, delay: 0.28 }}
-              className="absolute inset-0 bg-white"
-            />
-          )}
-
-          {/* Canvas 2D Back Layer */}
-          {(isFullScreen || isLarge) && (
-            <GiftParticleCanvas
-              layer="back"
-              motionKey={motionKey}
-              tier={tier5}
-              paused={!isTabVisible}
-              lowGraphics={lowGraphics}
-            />
-          )}
-
-          {/* 3D HERO GIFT ARTWORK ONLY (custom per-gift motion + 3D tilt & sheen, ZERO reward text) */}
-          <motion.div
-            initial={heroPreset.initial}
-            animate={heroPreset.animate}
-            transition={{
-              duration: durationSec,
-              times: heroPreset.times,
-              ease: [0.16, 1, 0.3, 1],
-            }}
-            style={lowGraphics ? undefined : { transformStyle: 'preserve-3d' }}
-            className={`relative z-10 flex items-center justify-center bg-transparent ${
-              isFullScreen
-                ? 'w-64 h-64 sm:w-80 sm:h-80'
-                : isLarge
-                  ? 'w-52 h-52 sm:w-60 sm:h-60'
-                  : isMedium
-                    ? 'w-36 h-36 sm:w-44 sm:h-44'
-                    : 'w-24 h-24'
-            }`}
-          >
-            {!lowGraphics && (isLarge || isFullScreen) && (
-              <>
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute -inset-4 rounded-full rivo-gift-halo-sweep opacity-65"
-                  style={{
-                    background: `radial-gradient(circle, rgba(255,255,255,0.48) 0%, ${accentColor}35 42%, transparent 72%)`,
-                  }}
-                />
-                {(giftCategory === 'Luxury' || giftCategory === 'Royal' || giftCategory === 'Cosmic') && (
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-2 overflow-hidden rounded-full"
-                  >
-                    <div
-                      className="w-1/2 h-[140%] -top-1/5 bg-gradient-to-r from-transparent via-white/30 to-transparent rivo-gift-holo-sweep"
-                    />
-                  </div>
-                )}
-              </>
-            )}
-            <GiftStageMedia
-              gift={item.gift}
-              className="drop-shadow-[0_22px_42px_rgba(0,0,0,0.65)]"
-            />
-          </motion.div>
-
-          {/* Canvas 2D Front Layer */}
-          <div className="absolute inset-0 z-20 pointer-events-none">
-            <GiftParticleCanvas
-              layer="front"
-              motionKey={motionKey}
-              tier={tier5}
-              paused={!isTabVisible}
-              lowGraphics={lowGraphics}
-            />
-          </div>
-        </div>
-      )}
+      <Gift3DStageCanvas
+        gift={item.gift}
+        durationMs={durationMs}
+        replayKey={replayKey}
+        lowGraphics={lowGraphics}
+        paused={!isTabVisible}
+        onComplete={finishOnce}
+      />
     </motion.div>
   );
 }
 
 /**
- * RIVO 5-TIER PER-UNIT GIFT ANIMATION ENGINE (ONLY THE GIFT)
+ * RIVO ULTRA-HD FULL-SCREEN 3D GIFT ANIMATION STAGE (100% TEXT-FREE)
  *
- * - Plays once for every unit sent (x10 -> 10 plays, x99 -> 99 plays) in queue.
- * - < 100 coin gifts may overlap with a 250ms stagger; >= 100 coin gifts play sequentially.
- * - Strictly zero reward text (NO charm, NO received coins, NO XP, NO coin prices).
- * - Allowed chrome ONLY:
- *   - Small "Sender -> Receiver" (or "Sender -> to all") tag at top-left
- *   - "COMBO xN" badge when repeated within 3s
- *   - "Skip" button for current animation, and "Skip all" when > 3 waiting
- * - Queue NEVER blocks tapping the room UI (pointer-events-none except tiny Skip/Mute cluster).
+ * - Plays strictly ONE WebGL gift stage at a time so Android WebView never hits context limits.
+ * - Strictly zero text, gift names, coin prices, usernames, labels, logos, banners, notifications,
+ *   watermarks, Skip/Mute buttons, or UI overlays during live full-screen playback.
  */
 export function GiftAnimationOverlay({
   queue,
   activeGift,
   onComplete,
   onCompleteItem,
-  onSkipCurrent,
-  onSkipAll,
 }: {
   queue?: ActiveGiftVisual[];
   activeGift?: ActiveGiftVisual | null;
@@ -951,54 +676,9 @@ export function GiftAnimationOverlay({
 }) {
   const isTabVisible = useDocumentVisibility();
   const [lowGraphics] = useLowGraphicsMode();
-  const [muted, setMuted] = useState<boolean>(() => isGiftSoundMuted());
-  const [smallActiveSlots, setSmallActiveSlots] = useState(1);
 
   const items = queue ?? (activeGift ? [activeGift] : []);
   const headItem = items[0] || null;
-  const headIsSmall = headItem ? resolveTier5(headItem) === 'SMALL_FLOAT' : false;
-
-  // Count consecutive leading < 100 coin items eligible to overlap with 250ms stagger
-  let consecutiveSmallCount = 0;
-  if (headIsSmall) {
-    for (let i = 0; i < Math.min(items.length, 6); i++) {
-      if (resolveTier5(items[i]) === 'SMALL_FLOAT') {
-        consecutiveSmallCount += 1;
-      } else {
-        break;
-      }
-    }
-  }
-
-  useEffect(() => {
-    if (!headItem || !headIsSmall) {
-      setSmallActiveSlots(1);
-      return;
-    }
-    if (smallActiveSlots > consecutiveSmallCount) {
-      setSmallActiveSlots(Math.max(1, consecutiveSmallCount));
-      return;
-    }
-    if (smallActiveSlots < consecutiveSmallCount) {
-      const timer = window.setTimeout(() => {
-        setSmallActiveSlots((prev) => Math.min(consecutiveSmallCount, prev + 1));
-      }, 250);
-      return () => window.clearTimeout(timer);
-    }
-  }, [headItem?.id, headIsSmall, smallActiveSlots, consecutiveSmallCount]);
-
-  const activeItems = !headItem
-    ? []
-    : headIsSmall
-      ? items.slice(0, Math.max(1, Math.min(smallActiveSlots, consecutiveSmallCount)))
-      : [headItem];
-
-  const waitingCount = Math.max(0, items.length - activeItems.length);
-  const showSkipAll = waitingCount > 3 && Boolean(onSkipAll);
-
-  useEffect(() => {
-    setMuted(isGiftSoundMuted());
-  }, [headItem?.id]);
 
   const handleCompleteOne = React.useCallback(
     (id: string) => {
@@ -1011,109 +691,18 @@ export function GiftAnimationOverlay({
     [onCompleteItem, onComplete]
   );
 
-  const handleSkipOne = () => {
-    if (onSkipCurrent) {
-      onSkipCurrent();
-    } else if (headItem && onCompleteItem) {
-      onCompleteItem(headItem.id);
-    } else {
-      onComplete?.();
-    }
-  };
-
-  const toggleMute = () => {
-    unlockGiftAudio();
-    const next = !muted;
-    setMuted(next);
-    setGiftSoundMuted(next);
-  };
-
-  if (!isTabVisible || activeItems.length === 0 || !headItem) return null;
-
-  const senderLabel = headItem.senderName || '';
-  const receiverLabel = formatReceiverTag(headItem);
-  const comboCount = headItem.comboCount || 1;
+  if (!isTabVisible || !headItem) return null;
 
   return (
-    <>
-      <AnimatePresence>
-        {activeItems.map((item, idx) => (
-          <SingleGiftAnimationStage
-            key={item.id}
-            item={item}
-            staggerSlot={idx}
-            isTabVisible={isTabVisible}
-            lowGraphics={lowGraphics}
-            onComplete={handleCompleteOne}
-          />
-        ))}
-      </AnimatePresence>
-
-      {/* ALLOWED CHROME #1: Small "Sender -> Receiver" (or "to all") tag at top-left */}
-      {senderLabel && (
-        <motion.div
-          key={`tag_${headItem.baseTransactionId || headItem.id}`}
-          initial={{ opacity: 0, x: -16 }}
-          animate={{ opacity: 1, x: 0 }}
-          exit={{ opacity: 0, x: -16 }}
-          transition={{ duration: 0.2 }}
-          className="pointer-events-none fixed top-4 left-4 z-[66] max-w-[58vw] px-3 py-1.5 rounded-full bg-slate-950/65 backdrop-blur-md border border-white/15 shadow-lg flex items-center gap-1.5 text-xs font-semibold text-white"
-        >
-          <span className="truncate font-bold">{senderLabel}</span>
-          <span className="text-white/60 shrink-0">→</span>
-          <span className="truncate text-white/95">{receiverLabel}</span>
-        </motion.div>
-      )}
-
-      {/* ALLOWED CHROME #2: "COMBO xN" badge when repeated within 3 seconds */}
-      {comboCount >= 2 && (
-        <motion.div
-          key={`combo_${comboCount}`}
-          initial={{ scale: 0.65, opacity: 0 }}
-          animate={{ scale: [0.65, 1.2, 1], opacity: 1 }}
-          transition={{ duration: 0.32, ease: [0.16, 1, 0.3, 1] }}
-          className="pointer-events-none fixed top-14 left-4 z-[66] px-3 py-1 rounded-full bg-gradient-to-r from-[#FF4D8D] to-[#F59E0B] text-white text-xs font-black tracking-wider shadow-[0_6px_20px_rgba(255,77,141,0.45)]"
-        >
-          COMBO x{comboCount}
-        </motion.div>
-      )}
-
-      {/* ALLOWED CHROME #3: Mute + "Skip" + "Skip all" (when > 3 waiting); never blocks screen taps */}
-      <div className="pointer-events-auto fixed top-4 right-4 z-[68] flex items-center gap-1.5">
-        <button
-          type="button"
-          onClick={toggleMute}
-          aria-label={muted ? 'Unmute gift sound' : 'Mute gift sound'}
-          className="w-8 h-8 rounded-full bg-slate-950/75 hover:bg-slate-900 border border-white/20 text-white flex items-center justify-center backdrop-blur-md cursor-pointer"
-        >
-          {muted ? (
-            <VolumeX className="w-3.5 h-3.5 text-rose-300" />
-          ) : (
-            <Volume2 className="w-3.5 h-3.5 text-amber-300" />
-          )}
-        </button>
-        <button
-          type="button"
-          onClick={handleSkipOne}
-          aria-label="Skip current gift animation"
-          className="h-8 px-3 rounded-full bg-slate-950/75 hover:bg-slate-900 border border-white/25 text-white text-[11px] font-bold inline-flex items-center gap-1 backdrop-blur-md cursor-pointer"
-        >
-          <span>Skip</span>
-          <X className="w-3 h-3" />
-        </button>
-        {showSkipAll && (
-          <button
-            type="button"
-            onClick={onSkipAll}
-            aria-label="Skip all queued gift animations"
-            className="h-8 px-3 rounded-full bg-rose-600/85 hover:bg-rose-500 border border-rose-300/40 text-white text-[11px] font-bold inline-flex items-center gap-1 backdrop-blur-md cursor-pointer"
-          >
-            <span>Skip all</span>
-            <span className="text-[10px] font-mono-num text-white/90">({waitingCount})</span>
-          </button>
-        )}
-      </div>
-    </>
+    <AnimatePresence>
+      <SingleGiftAnimationStage
+        key={headItem.id}
+        item={headItem}
+        isTabVisible={isTabVisible}
+        lowGraphics={lowGraphics}
+        onComplete={handleCompleteOne}
+      />
+    </AnimatePresence>
   );
 }
 
@@ -1444,14 +1033,20 @@ export function GiftReturnRewardOverlay(props: {
 
 /**
  * Full-screen Gift Animation Preview Modal (before sending).
- * Plays the selected gift's full 3D stage animation cleanly on top of the Gift Store Sheet
+ * Plays the selected gift's exact same Three.js 3D stage animation as real sending
  * without deducting any coins or making any backend call.
+ * Controls are pinned to the bottom safe-area edge with solid translucent surfaces
+ * (zero backdrop-blur over WebGL) so the center 3D viewport stays 100% unobstructed.
  */
 export function GiftPreviewStageOverlay({
   gift,
+  giftList,
+  onSelectGift,
   onClose,
 }: {
   gift: GiftItem | null;
+  giftList?: GiftItem[];
+  onSelectGift?: (nextGift: GiftItem) => void;
   onClose: () => void;
 }) {
   const isTabVisible = useDocumentVisibility();
@@ -1464,94 +1059,156 @@ export function GiftPreviewStageOverlay({
     setReplaySeq((s) => s + 1);
   }, [gift?.id]);
 
-  if (!gift) return null;
+  const list = giftList && giftList.length > 0 ? giftList : [];
+  const currentIndex = gift ? list.findIndex((g) => g.id === gift.id) : -1;
+  const canCycle = list.length > 1 && Boolean(onSelectGift);
 
-  const previewItem: ActiveGiftVisual = {
-    id: `preview_${gift.id}_${replaySeq}`,
-    gift,
-    isCinematic: true,
-    animationTier: gift.animationTier,
-    quantity: 1,
-    sendTotalCoins: gift.price,
+  const goPrev = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!canCycle || !onSelectGift) return;
+    unlockGiftAudio();
+    const prevIdx = currentIndex <= 0 ? list.length - 1 : currentIndex - 1;
+    onSelectGift(list[prevIdx]);
   };
 
-  const toggleMute = () => {
+  const goNext = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!canCycle || !onSelectGift) return;
+    unlockGiftAudio();
+    const nextIdx = currentIndex < 0 || currentIndex >= list.length - 1 ? 0 : currentIndex + 1;
+    onSelectGift(list[nextIdx]);
+  };
+
+  const toggleMute = (e: React.MouseEvent) => {
+    e.stopPropagation();
     unlockGiftAudio();
     const next = !muted;
     setMuted(next);
     setGiftSoundMuted(next);
   };
 
+  const handleReplay = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    unlockGiftAudio();
+    setReplaySeq((s) => s + 1);
+  };
+
   return (
-    <div
-      className="fixed inset-0 z-[145] pointer-events-auto"
-      onClick={(e) => {
-        e.stopPropagation();
-        onClose();
-      }}
-    >
-      <SingleGiftAnimationStage
-        key={previewItem.id}
-        item={previewItem}
-        staggerSlot={0}
-        isTabVisible={isTabVisible}
-        lowGraphics={lowGraphics}
-        forceFullShowcase
-        zIndexOverride="z-[146]"
-        onComplete={() => {
-          // Replay automatically once finished until user closes or taps Replay
-          setReplaySeq((s) => s + 1);
-        }}
-      />
+    <AnimatePresence>
+      {gift && (
+        <motion.div
+          key="gift_preview_overlay"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.22 }}
+          className="fixed inset-0 w-screen h-dvh z-[145] pointer-events-auto bg-[#05030e]"
+          onClick={(e) => {
+            e.stopPropagation();
+            onClose();
+          }}
+        >
+          <SingleGiftAnimationStage
+            item={{
+              id: `preview_${gift.id}`,
+              gift,
+              isCinematic: true,
+              animationTier: gift.animationTier,
+              quantity: 1,
+              sendTotalCoins: gift.price,
+            }}
+            replayKey={replaySeq}
+            isTabVisible={isTabVisible}
+            lowGraphics={lowGraphics}
+            forceFullShowcase
+            zIndexOverride="z-[146]"
+            onComplete={() => {
+              // Automatically loop cleanly so the preview stage never sits dark
+              setReplaySeq((s) => s + 1);
+            }}
+          />
 
-      {/* Top Preview Controls (zero reward numbers) */}
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="fixed top-4 inset-x-4 z-[148] flex items-center justify-between gap-2 pointer-events-auto"
-      >
-        <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-950/75 border border-white/20 backdrop-blur-md text-xs text-white shadow-lg">
-          <Eye className="w-3.5 h-3.5 text-amber-300" />
-          <span className="font-bold">Preview</span>
-          <span className="text-white/60">·</span>
-          <span className="font-semibold text-amber-200 truncate max-w-[140px]">{gift.name}</span>
-        </div>
+          {/* Compact bottom-edge control dock (no backdrop-blur over WebGL, center stays unobstructed) */}
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="fixed bottom-[max(env(safe-area-inset-bottom),16px)] inset-x-0 z-[148] px-3 flex justify-center pointer-events-none"
+          >
+            <div className="pointer-events-auto max-w-[96vw] flex items-center gap-1.5 px-2.5 py-2 rounded-2xl bg-[#0b0816]/90 border border-white/15 shadow-[0_12px_32px_rgba(0,0,0,0.65)]">
+              {canCycle && (
+                <button
+                  type="button"
+                  onClick={goPrev}
+                  aria-label="Previous gift preview"
+                  className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer shrink-0 transition active:scale-95"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+              )}
 
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={toggleMute}
-            aria-label={muted ? 'Unmute preview sound' : 'Mute preview sound'}
-            className="w-9 h-9 rounded-full bg-slate-950/80 hover:bg-slate-900 border border-white/20 text-white flex items-center justify-center backdrop-blur-md cursor-pointer"
-          >
-            {muted ? <VolumeX className="w-4 h-4 text-rose-300" /> : <Volume2 className="w-4 h-4 text-amber-300" />}
-          </button>
-          <button
-            type="button"
-            onClick={() => setReplaySeq((s) => s + 1)}
-            aria-label="Replay gift preview"
-            className="h-9 px-3 rounded-full bg-slate-950/80 hover:bg-slate-900 border border-white/20 text-white text-xs font-bold inline-flex items-center gap-1.5 backdrop-blur-md cursor-pointer"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Replay</span>
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close gift preview"
-            className="h-9 px-3.5 rounded-full bg-white text-slate-950 hover:bg-slate-100 text-xs font-extrabold inline-flex items-center gap-1 shadow-lg cursor-pointer"
-          >
-            <X className="w-3.5 h-3.5" />
-            <span>Close</span>
-          </button>
-        </div>
-      </div>
+              <div className="px-1.5 min-w-0 max-w-[140px] sm:max-w-[200px]">
+                <p className="text-[11px] font-bold text-white truncate leading-tight">
+                  {gift.name}
+                </p>
+                <p className="text-[10px] text-white/60 leading-tight font-mono-num">
+                  {canCycle && currentIndex >= 0
+                    ? `${currentIndex + 1}/${list.length} · Preview`
+                    : 'Preview'}
+                </p>
+              </div>
 
-      <div className="fixed bottom-8 inset-x-0 z-[148] flex justify-center pointer-events-none px-4">
-        <span className="px-3.5 py-1.5 rounded-full bg-slate-950/70 border border-white/15 text-[11px] font-medium text-white/85 backdrop-blur-md">
-          Tap anywhere or Close to return · No coins deducted
-        </span>
-      </div>
-    </div>
+              {canCycle && (
+                <button
+                  type="button"
+                  onClick={goNext}
+                  aria-label="Next gift preview"
+                  className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer shrink-0 transition active:scale-95"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              )}
+
+              <div className="w-px h-6 bg-white/15 mx-0.5 shrink-0" />
+
+              <button
+                type="button"
+                onClick={toggleMute}
+                aria-label={muted ? 'Unmute preview sound' : 'Mute preview sound'}
+                className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer shrink-0 transition active:scale-95"
+              >
+                {muted ? (
+                  <VolumeX className="w-4 h-4 text-rose-300" />
+                ) : (
+                  <Volume2 className="w-4 h-4 text-amber-300" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleReplay}
+                aria-label="Replay gift preview"
+                className="h-9 px-3 rounded-xl bg-white/12 hover:bg-white/22 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition active:scale-95"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Replay</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onClose();
+                }}
+                aria-label="Close gift preview"
+                className="h-9 px-3 rounded-xl bg-white text-slate-950 hover:bg-slate-100 text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer shrink-0 transition active:scale-95"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Close</span>
+              </button>
+            </div>
+          </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }
 

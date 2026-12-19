@@ -1,16 +1,34 @@
-import 'dotenv/config';
+import dotenv from 'dotenv';
 import fs from 'fs';
 import http from 'http';
 import path from 'path';
 import crypto from 'crypto';
+import zlib from 'zlib';
+
+// Load .env.local first (if present) then .env, without overriding host-injected environment variables
+const envLocalPath = path.resolve(process.cwd(), '.env.local');
+if (fs.existsSync(envLocalPath)) {
+  dotenv.config({ path: envLocalPath, override: false });
+}
+dotenv.config({ override: false });
 import express from 'express';
 import { WebSocketServer, WebSocket } from 'ws';
 import { SignJWT } from 'jose';
 import QRCode from 'qrcode';
 import {
   applyStrictCorsAndSecurityHeaders,
+  getWritableDataDir,
   isServerlessRuntime,
 } from './server/runtimePaths.ts';
+import {
+  getInFlightRequests,
+  getPerfSnapshot,
+  recordOverloadReject,
+  recordRequestEnd,
+  recordRequestStart,
+  stopPerfMonitor,
+} from './server/perfMonitor.ts';
+import { clusterBus } from './server/clusterBus.ts';
 
 import {
   requireAuth,
@@ -88,29 +106,37 @@ import {
   verifyCommunityMediaAccessToken,
 } from './server/communityGiftMedia.ts';
 import {
+  PLAY_TOGETHER_GAMES,
   PLAY_TOGETHER_GAME_MAP,
+  getResolvedGameRule,
   type PlayTogetherGameId,
 } from './src/config/gamesConfig.ts';
 import {
   cancelUserGameRoom,
   claimDailyGameMission,
   createUserGameRoom,
-  fillPracticeBotsInUserGameRoom,
   findOrCreateQuickMatchRoom,
   getActiveRoomForUser,
   getGameRoom,
   getLiveGameOnlineCounts,
   getUserGameHubMeta,
+  getUserPerGameStatsSummary,
   getWeeklyGameLeaderboard,
   inviteToUserGameRoom,
   joinUserGameRoom,
+  kickPlayerFromGameRoom,
   leaveUserGameRoom,
+  listAllGameRoomsForAdmin,
   listGameRooms,
   markGameRoomPlayerPresence,
+  pauseUserGameRoom,
   playAgainUserGameRoom,
   processKartRaceTelemetry,
   processSpaceTraitorMovePacket,
   processUserGameAction,
+  registerBotStepBroadcaster,
+  restartUserGameRoom,
+  resumeUserGameRoom,
   saveUserVoxelCharacter,
   sendGameRoomChat,
   sendGameRoomEmote,
@@ -119,8 +145,12 @@ import {
   tickActiveKartRaces,
   tickActiveLudoRooms,
   tickActiveSpaceTraitorRooms,
+  toggleGameRoomLock,
+  toggleGameRoomVoice,
   toggleUserFavoriteGame,
   toggleUserGameRoomReady,
+  transferGameRoomHost,
+  updateGameRoomSettings,
 } from './server/gameRoomsService.ts';
 import {
   getAvailableCarGlbManifest,
@@ -151,6 +181,7 @@ import {
   buildBffPairKey,
   getBffBondSummaryForPair,
   recordMutualGuardHeartbeat,
+  removeBffBondRecord,
   restorePairBffState,
   snapshotPairBffState,
   type BffBondPairSnapshot,
@@ -158,12 +189,14 @@ import {
 } from './server/bffBondService.ts';
 import { GOOGLE_PLAY_COIN_CATALOG } from './src/config/googlePlayCatalog.ts';
 import {
+  BOOTSTRAPPED_SUPER_ADMIN_EMAIL,
   DEFAULT_PROFILE_COVER,
   FAMILY_CREATION_FEE_COINS,
   OFFICIAL_VIP_PLANS,
   VALID_GIFT_STORE_CATEGORIES,
   VIP_COINS_PER_POINT,
   VIP_NAME_COLOR_OPTIONS,
+  DEFAULT_APP_FEATURE_FLAGS,
   acknowledgeWelcomeBackBanner,
   appendAuditLog,
   appendCoinLedger,
@@ -185,13 +218,16 @@ import {
   getActivePaymentMode,
   getAdminRoleForUser,
   getDailyLoginStatus,
+  getNormalizedAppSettings,
   getOfficialMessagesForUser,
   getProfileMediaBackup,
   getStore,
+  getSystemLogs,
   getUnreadOfficialMessageCount,
   getUserPersonalGuardPoints,
   getUserReferralOverview,
   getWallet,
+  getWalletBalanceReadOnly,
   grantPackAchievementTag,
   hashPassword,
   inferGiftStoreCategory,
@@ -199,7 +235,9 @@ import {
   markOfficialMessagesRead,
   getEffectiveChatBubbleId,
   persistStore,
+  flushPendingStoreSave,
   processTimedAchievementTagNotifications,
+  pushSystemLog,
   recordProfileVisit,
   recordUserTaskActivity,
   collectReferencedMediaAssetIds,
@@ -213,6 +251,11 @@ import {
   touchMeaningfulActivity,
   verifyPassword,
   withStoreLock,
+  isRealHumanUserRecord,
+  initStorePersistenceLayer,
+  closeStorePersistenceLayer,
+  getDatabaseHealthReport,
+  getDatabaseMigrationVerification,
 } from './server/store.ts';
 import {
   adminGrantChatBubble,
@@ -480,25 +523,86 @@ interface WsClientMeta {
   gameRoomId?: string | null;
   gameVoiceRoomId?: string | null;
   lastGameMoveAt?: number;
+  isAlive?: boolean;
 }
 
 const wsClients = new Set<WsClientMeta>();
+const wsByUid = new Map<string, Set<WsClientMeta>>();
+const wsByRoom = new Map<string, Set<WsClientMeta>>();
+const wsByGameVoice = new Map<string, Set<WsClientMeta>>();
+const wsByGameSession = new Map<string, Set<WsClientMeta>>();
 const pendingRoomDisconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+let isServerShuttingDown = false;
+let cachedAppSettingsPayload: { settings: ReturnType<typeof getNormalizedAppSettings>; expiresAtMs: number } | null = null;
+const MAX_IN_FLIGHT_REQUESTS = Math.max(50, Number(process.env.MAX_IN_FLIGHT_REQUESTS) || 250);
+
+function addToWsIndex(index: Map<string, Set<WsClientMeta>>, key: string | null | undefined, meta: WsClientMeta) {
+  if (!key) return;
+  let bucket = index.get(key);
+  if (!bucket) {
+    bucket = new Set<WsClientMeta>();
+    index.set(key, bucket);
+  }
+  bucket.add(meta);
+}
+
+function removeFromWsIndex(index: Map<string, Set<WsClientMeta>>, key: string | null | undefined, meta: WsClientMeta) {
+  if (!key) return;
+  const bucket = index.get(key);
+  if (!bucket) return;
+  bucket.delete(meta);
+  if (bucket.size === 0) index.delete(key);
+}
+
+function setClientUid(meta: WsClientMeta, uid: string | null) {
+  if (meta.uid === uid) return;
+  removeFromWsIndex(wsByUid, meta.uid, meta);
+  meta.uid = uid;
+  addToWsIndex(wsByUid, uid, meta);
+}
+
+function setClientRoomId(meta: WsClientMeta, roomId: string | null) {
+  if (meta.roomId === roomId) return;
+  removeFromWsIndex(wsByRoom, meta.roomId, meta);
+  meta.roomId = roomId;
+  addToWsIndex(wsByRoom, roomId, meta);
+}
+
+function setClientGameVoiceRoomId(meta: WsClientMeta, matchId: string | null) {
+  if (meta.gameVoiceRoomId === matchId) return;
+  removeFromWsIndex(wsByGameVoice, meta.gameVoiceRoomId, meta);
+  meta.gameVoiceRoomId = matchId;
+  addToWsIndex(wsByGameVoice, matchId, meta);
+}
+
+function setClientGameSessionId(meta: WsClientMeta, sessionId: string | null) {
+  if (meta.gameSessionId === sessionId) return;
+  removeFromWsIndex(wsByGameSession, meta.gameSessionId, meta);
+  meta.gameSessionId = sessionId;
+  addToWsIndex(wsByGameSession, sessionId, meta);
+}
 
 function broadcastToGameVoiceChannel(
   matchId: string,
   payload: Record<string, unknown>,
-  excludeUid?: string
+  excludeUid?: string,
+  fromCluster = false
 ) {
-  const raw = JSON.stringify(payload);
-  for (const client of wsClients) {
-    if (
-      client.gameVoiceRoomId === matchId &&
-      client.ws.readyState === WebSocket.OPEN &&
-      (!excludeUid || client.uid !== excludeUid)
-    ) {
-      client.ws.send(raw);
+  const bucket = wsByGameVoice.get(matchId);
+  if (bucket && bucket.size > 0) {
+    const raw = JSON.stringify(payload);
+    for (const client of bucket) {
+      if (
+        client.ws.readyState === WebSocket.OPEN &&
+        (!excludeUid || client.uid !== excludeUid)
+      ) {
+        client.ws.send(raw);
+      }
     }
+  }
+  if (!fromCluster) {
+    clusterBus.publish({ scope: 'game_voice', targetId: matchId, excludeUid, payload });
   }
 }
 
@@ -507,62 +611,84 @@ function sendToUserInGameVoiceChannel(
   targetUid: string,
   payload: Record<string, unknown>
 ) {
+  const bucket = wsByGameVoice.get(matchId);
+  if (!bucket || bucket.size === 0) return;
   const raw = JSON.stringify(payload);
-  for (const client of wsClients) {
-    if (
-      client.gameVoiceRoomId === matchId &&
-      client.uid === targetUid &&
-      client.ws.readyState === WebSocket.OPEN
-    ) {
-      client.ws.send(raw);
-    }
-  }
-}
-
-function broadcastToRoom(roomId: string, payload: Record<string, unknown>, excludeUid?: string) {
-  const raw = JSON.stringify(payload);
-  for (const client of wsClients) {
-    if (
-      client.roomId === roomId &&
-      client.ws.readyState === WebSocket.OPEN &&
-      (!excludeUid || client.uid !== excludeUid)
-    ) {
-      client.ws.send(raw);
-    }
-  }
-}
-
-function sendToUserInRoom(roomId: string, targetUid: string, payload: Record<string, unknown>) {
-  const raw = JSON.stringify(payload);
-  for (const client of wsClients) {
-    if (
-      client.roomId === roomId &&
-      client.uid === targetUid &&
-      client.ws.readyState === WebSocket.OPEN
-    ) {
-      client.ws.send(raw);
-    }
-  }
-}
-
-function sendToUser(targetUid: string, payload: Record<string, unknown>) {
-  const raw = JSON.stringify(payload);
-  for (const client of wsClients) {
+  for (const client of bucket) {
     if (client.uid === targetUid && client.ws.readyState === WebSocket.OPEN) {
       client.ws.send(raw);
     }
   }
 }
 
+function broadcastToRoom(
+  roomId: string,
+  payload: Record<string, unknown>,
+  excludeUid?: string,
+  fromCluster = false
+) {
+  const bucket = wsByRoom.get(roomId);
+  if (bucket && bucket.size > 0) {
+    const raw = JSON.stringify(payload);
+    for (const client of bucket) {
+      if (
+        client.ws.readyState === WebSocket.OPEN &&
+        (!excludeUid || client.uid !== excludeUid)
+      ) {
+        client.ws.send(raw);
+      }
+    }
+  }
+  if (!fromCluster) {
+    clusterBus.publish({ scope: 'room', targetId: roomId, excludeUid, payload });
+  }
+}
+
+function sendToUserInRoom(roomId: string, targetUid: string, payload: Record<string, unknown>) {
+  const bucket = wsByRoom.get(roomId);
+  if (!bucket || bucket.size === 0) return;
+  const raw = JSON.stringify(payload);
+  for (const client of bucket) {
+    if (client.uid === targetUid && client.ws.readyState === WebSocket.OPEN) {
+      client.ws.send(raw);
+    }
+  }
+}
+
+function sendToUser(targetUid: string, payload: Record<string, unknown>, fromCluster = false) {
+  const bucket = wsByUid.get(targetUid);
+  if (bucket && bucket.size > 0) {
+    const raw = JSON.stringify(payload);
+    for (const client of bucket) {
+      if (client.ws.readyState === WebSocket.OPEN) {
+        client.ws.send(raw);
+      }
+    }
+  }
+  if (!fromCluster) {
+    clusterBus.publish({ scope: 'user', targetId: targetUid, payload });
+  }
+}
+
+function sendRawToUids(uids: Iterable<string>, rawPayload: string) {
+  for (const uid of uids) {
+    const bucket = wsByUid.get(uid);
+    if (!bucket || bucket.size === 0) continue;
+    for (const client of bucket) {
+      if (client.ws.readyState === WebSocket.OPEN) {
+        client.ws.send(rawPayload);
+      }
+    }
+  }
+}
+
 function broadcastGameSession(sessionId: string) {
+  const bucket = wsByGameSession.get(sessionId);
+  if (!bucket || bucket.size === 0) return;
   const session = getLiveGameSession(sessionId);
   if (!session) return;
-  for (const client of wsClients) {
-    if (
-      client.gameSessionId === sessionId &&
-      client.uid &&
-      client.ws.readyState === WebSocket.OPEN
-    ) {
+  for (const client of bucket) {
+    if (client.uid && client.ws.readyState === WebSocket.OPEN) {
       client.ws.send(
         JSON.stringify({
           type: 'game:state',
@@ -573,19 +699,25 @@ function broadcastGameSession(sessionId: string) {
   }
 }
 
-function broadcastGlobal(payload: Record<string, unknown>): number {
-  const raw = JSON.stringify(payload);
+function broadcastGlobal(payload: Record<string, unknown>, fromCluster = false): number {
   let deliveredCount = 0;
-  for (const client of wsClients) {
-    if (client.ws.readyState === WebSocket.OPEN) {
-      client.ws.send(raw);
-      deliveredCount += 1;
+  if (wsClients.size > 0) {
+    const raw = JSON.stringify(payload);
+    for (const client of wsClients) {
+      if (client.ws.readyState === WebSocket.OPEN) {
+        client.ws.send(raw);
+        deliveredCount += 1;
+      }
     }
+  }
+  if (!fromCluster) {
+    clusterBus.publish({ scope: 'global', payload });
   }
   return deliveredCount;
 }
 
 function broadcastToAdmins(payload: Record<string, unknown>): number {
+  if (wsClients.size === 0) return 0;
   const store = getStore();
   const raw = JSON.stringify(payload);
   let deliveredCount = 0;
@@ -733,6 +865,23 @@ function broadcastUserGameRoom(roomId: string) {
 }
 
 export function createRivoApiApp(): express.Express {
+  registerBotStepBroadcaster(
+    (roomId) => {
+      broadcastUserGameRoom(roomId);
+      const finishedRoom = getGameRoom(roomId);
+      if (finishedRoom && finishedRoom.status === 'FINISHED') {
+        const notifyUids = new Set<string>();
+        if (finishedRoom.winnerUid) notifyUids.add(finishedRoom.winnerUid);
+        for (const p of finishedRoom.players || []) {
+          if (!p.isBot && p.uid) notifyUids.add(p.uid);
+        }
+        for (const uid of notifyUids) {
+          sendToUser(uid, { type: 'wallet:updated', wallet: getWallet(uid) });
+        }
+      }
+    },
+    withStoreLock
+  );
   const app = express();
   app.set('trust proxy', 1);
 
@@ -743,8 +892,78 @@ export function createRivoApiApp(): express.Express {
     next();
   });
 
+  // Request telemetry & graceful overload protection (probes always stay responsive)
+  app.use((req, res, next) => {
+    const p = req.path || '/';
+    const isProbe = p === '/api/health' || p === '/api/health/live' || p === '/api/ready';
+    if (!isProbe && (isServerShuttingDown || getInFlightRequests() >= MAX_IN_FLIGHT_REQUESTS)) {
+      recordOverloadReject();
+      res.setHeader('Retry-After', '2');
+      res.status(503).json({
+        error: isServerShuttingDown
+          ? 'Server is restarting. Please retry shortly.'
+          : 'Server is busy handling high traffic. Please retry in a moment.',
+        code: 'SERVER_BUSY',
+      });
+      return;
+    }
+    const startNs = recordRequestStart();
+    let ended = false;
+    const finalize = () => {
+      if (ended) return;
+      ended = true;
+      recordRequestEnd(startNs, req.method, p, res.statusCode);
+    };
+    res.on('finish', finalize);
+    res.on('close', finalize);
+    next();
+  });
+
+  // Lightweight zero-dependency gzip compression for JSON & text responses >= 1KB
+  app.use((req, res, next) => {
+    const accept = String(req.headers['accept-encoding'] || '');
+    if (!/\bgzip\b/i.test(accept) || req.method === 'HEAD') {
+      next();
+      return;
+    }
+    const origJson = res.json.bind(res);
+    res.json = (body: unknown) => {
+      try {
+        if (res.headersSent || res.getHeader('Content-Encoding')) {
+          return origJson(body);
+        }
+        const jsonStr = JSON.stringify(body);
+        if (!jsonStr || jsonStr.length < 1024) {
+          return origJson(body);
+        }
+        const buf = Buffer.from(jsonStr, 'utf8');
+        zlib.gzip(buf, { level: zlib.constants.Z_BEST_SPEED }, (err, compressed) => {
+          if (err || res.headersSent) {
+            if (!res.headersSent) {
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(buf);
+            }
+            return;
+          }
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          res.setHeader('Content-Encoding', 'gzip');
+          res.setHeader('Vary', 'Accept-Encoding');
+          res.setHeader('Content-Length', String(compressed.length));
+          res.end(compressed);
+        });
+        return res;
+      } catch {
+        return origJson(body);
+      }
+    };
+    next();
+  });
+
   app.use(express.json({ limit: '8mb' }));
-  app.use('/api', createRateLimiter(240, 60_000, 'api-global'));
+  // Generous global per-IP ceiling (safe for mobile carrier CGNAT where users share IPs);
+  // strict per-UID limits apply on authenticated mutation routes below.
+  const globalApiRpm = Math.max(240, Number(process.env.GLOBAL_API_RPM) || 600);
+  app.use('/api', createRateLimiter(globalApiRpm, 60_000, 'api-global'));
   const bgUploadLimiter = createRateLimiter(12, 60_000, 'media-upload');
   const giftSubmitLimiter = createRateLimiter(10, 60_000, 'gift-submit');
   const financialLimiter = createRateLimiter(30, 60_000, 'financial');
@@ -754,24 +973,178 @@ export function createRivoApiApp(): express.Express {
   const messageLimiter = createRateLimiter(45, 60_000, 'messages-chat');
 
   // --------------------------------------------------------------------------
-  // PUBLIC HEALTH
+  // PUBLIC HEALTH, LIVENESS, READINESS & RUNTIME FEATURE SETTINGS
   // --------------------------------------------------------------------------
-  app.get('/api/health', (_req, res) => {
+  const assertFeatureEnabled = (
+    actor: { uid: string; email?: string; emailVerified?: boolean; adminRole?: string | null },
+    featureKey: keyof typeof DEFAULT_APP_FEATURE_FLAGS
+  ): void => {
+    const settings = getNormalizedAppSettings();
+    const isPrivileged = Boolean(
+      actor.adminRole ||
+        getAdminRoleForUser(actor.uid, actor.email || '', Boolean(actor.emailVerified))
+    );
+    if (settings.maintenanceMode && !isPrivileged) {
+      const err = new Error(
+        settings.maintenanceMessage ||
+          'RIVO is currently undergoing scheduled maintenance. Please try again shortly.'
+      );
+      (err as any).statusCode = 503;
+      throw err;
+    }
+    if (settings.featureFlags[featureKey] === false && !isPrivileged) {
+      const err = new Error('This feature is temporarily disabled by platform administration.');
+      (err as any).statusCode = 503;
+      throw err;
+    }
+  };
+
+  app.get('/api/health/live', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ status: 'alive', uptimeSec: Math.floor(process.uptime()) });
+  });
+
+  app.get('/api/ready', async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (isServerShuttingDown) {
+      res.status(503).json({ status: 'shutting_down', ready: false });
+      return;
+    }
+    const storeReady = Boolean(getStore()?.users && getStore()?.wallets);
+    const [dbHealth, redisHealth] = await Promise.all([
+      getDatabaseHealthReport(),
+      clusterBus.checkHealth(),
+    ]);
+    const dbBlocksReadiness = dbHealth.configured && !dbHealth.connected;
+    const overallReady = storeReady && !dbBlocksReadiness;
+    res.status(overallReady ? 200 : 503).json({
+      status: overallReady ? 'ready' : dbBlocksReadiness ? 'database_unavailable' : 'initializing',
+      ready: overallReady,
+      storageMode: dbHealth.connected ? 'postgres' : 'local-json',
+      database: {
+        configured: dbHealth.configured,
+        connected: dbHealth.connected,
+        state: dbHealth.state,
+        migrationApplied: dbHealth.migrationApplied,
+        latencyMs: dbHealth.latencyMs,
+      },
+      redis: {
+        configured: redisHealth.configured,
+        connected: redisHealth.connected,
+        state: redisHealth.state,
+        mode: redisHealth.mode,
+        latencyMs: redisHealth.latencyMs,
+      },
+      inFlight: getInFlightRequests(),
+      wsClients: wsClients.size,
+    });
+  });
+
+  app.get('/api/health', async (_req, res) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     const voiceStatus = getVoiceProviderStatus();
+    const appSettings = getNormalizedAppSettings();
+    const [dbHealth, redisHealth] = await Promise.all([
+      getDatabaseHealthReport(),
+      clusterBus.checkHealth(),
+    ]);
     res.json({
-      status: 'ok',
+      status: dbHealth.configured && !dbHealth.connected ? 'degraded' : 'ok',
       service: 'RIVO',
       runtime: isServerlessRuntime() ? 'vercel-serverless' : 'node-express',
+      storageMode: dbHealth.connected ? 'postgres' : 'local-json',
+      database: {
+        configured: dbHealth.configured,
+        connected: dbHealth.connected,
+        state: dbHealth.state,
+        migrationApplied: dbHealth.migrationApplied,
+        latencyMs: dbHealth.latencyMs,
+      },
+      redis: {
+        configured: redisHealth.configured,
+        connected: redisHealth.connected,
+        state: redisHealth.state,
+        mode: redisHealth.mode,
+        latencyMs: redisHealth.latencyMs,
+      },
       voiceProvider: voiceStatus.provider,
       voiceConfigured: voiceStatus.configured,
       agoraConfigured: isAgoraVoiceConfigured(),
       livekitConfigured: Boolean(
         process.env.LIVEKIT_URL && process.env.LIVEKIT_API_KEY && process.env.LIVEKIT_API_SECRET
       ),
+      maintenanceMode: appSettings.maintenanceMode,
+      uptimeSec: Math.floor(process.uptime()),
       timestamp: new Date().toISOString(),
     });
   });
+
+  // Admin-only live PostgreSQL & Redis connectivity + migration parity verification (zero secrets)
+  app.get(
+    '/api/admin/infrastructure',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN']),
+    async (_req: AuthedRequest, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      const [database, redis, migration] = await Promise.all([
+        getDatabaseHealthReport(),
+        clusterBus.checkHealth(),
+        getDatabaseMigrationVerification(),
+      ]);
+      res.json({
+        storageMode: database.connected ? 'postgres' : 'local-json',
+        multiInstanceSafe: database.connected && redis.connected,
+        database,
+        redis,
+        migration,
+        timestamp: new Date().toISOString(),
+      });
+    }
+  );
+
+  app.get('/api/app/settings', (_req, res) => {
+    const nowMs = Date.now();
+    if (!cachedAppSettingsPayload || nowMs >= cachedAppSettingsPayload.expiresAtMs) {
+      cachedAppSettingsPayload = {
+        settings: getNormalizedAppSettings(),
+        expiresAtMs: nowMs + 3_000,
+      };
+    }
+    res.setHeader('Cache-Control', 'public, max-age=3');
+    res.json({ settings: cachedAppSettingsPayload.settings });
+  });
+
+  // Admin-only live performance & traffic metrics (zero PII, tokens, or secrets)
+  app.get(
+    '/api/admin/metrics',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN']),
+    (_req: AuthedRequest, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      const store = getStore();
+      const openVoiceRooms = Object.values(store.rooms).filter((r) => r.status === 'OPEN').length;
+      res.json(
+        getPerfSnapshot({
+          realtime: {
+            wsClients: wsClients.size,
+            authenticatedUsersOnline: wsByUid.size,
+            activeVoiceRoomSockets: wsByRoom.size,
+            activeGameVoiceSockets: wsByGameVoice.size,
+            pendingDisconnectTimers: pendingRoomDisconnectTimers.size,
+            cluster: clusterBus.getStats(),
+          },
+          counts: {
+            users: Object.keys(store.users).length,
+            wallets: Object.keys(store.wallets).length,
+            openVoiceRooms,
+            giftsCatalog: store.gifts.length,
+            giftTransactions: store.giftTransactions.length,
+            coinLedgerEntries: store.coinLedger.length,
+          },
+        })
+      );
+    }
+  );
 
   // --------------------------------------------------------------------------
   // HIDDEN ADMIN-ONLY SYSTEM DIAGNOSTICS (/api/admin/diag)
@@ -780,7 +1153,7 @@ export function createRivoApiApp(): express.Express {
   app.get(
     '/api/admin/diag',
     requireAuth,
-    requireAdminRole(['SUPER_ADMIN', 'FINANCE_ADMIN', 'MODERATOR', 'EVENT_MANAGER', 'GIFT_MANAGER']),
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'FINANCE_ADMIN', 'MODERATOR', 'EVENT_MANAGER', 'GIFT_MANAGER']),
     (_req: AuthedRequest, res) => {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       const runtime = isServerlessRuntime() ? 'vercel-serverless' : 'node-express';
@@ -2323,7 +2696,7 @@ export function createRivoApiApp(): express.Express {
       .sort((a, b) => b.participants.length - a.participants.length || b.roomXp - a.roomXp);
 
     const recommendedUsers = Object.values(store.users)
-      .filter((member) => member.uid !== user.uid && member.status === 'ACTIVE')
+      .filter((member) => isRealHumanUserRecord(member) && member.uid !== user.uid && member.status === 'ACTIVE')
       .slice(0, 12)
       .map(({ email: _e, ...publicProfile }) => publicProfile);
 
@@ -2382,7 +2755,7 @@ export function createRivoApiApp(): express.Express {
       const results: OnlineFriendEntry[] = [];
 
       for (const member of Object.values(store.users)) {
-        if (member.uid === viewerUid) continue;
+        if (!isRealHumanUserRecord(member) || member.uid === viewerUid) continue;
         if (member.status !== 'ACTIVE') continue;
         if (member.privacyOnlineVisible === false) continue;
         if (myBlocks.has(member.uid)) continue;
@@ -2542,7 +2915,7 @@ export function createRivoApiApp(): express.Express {
     const directoryMap: Record<string, OnlineFriendEntry> = {};
 
     for (const member of Object.values(store.users)) {
-      if (member.uid === u.uid || member.status !== 'ACTIVE') continue;
+      if (!isRealHumanUserRecord(member) || member.uid === u.uid || member.status !== 'ACTIVE') continue;
       if (myBlocks.has(member.uid)) continue;
       if ((store.blockedUsers[member.uid] || []).includes(u.uid)) continue;
 
@@ -2626,6 +2999,7 @@ export function createRivoApiApp(): express.Express {
 
     const friends: OnlineFriendEntry[] = [];
     for (const member of Object.values(store.users)) {
+      if (!isRealHumanUserRecord(member)) continue;
       if (member.uid === u.uid || member.status !== 'ACTIVE') continue;
       if (myBlocks.has(member.uid)) continue;
       if ((store.blockedUsers?.[member.uid] || []).includes(u.uid)) continue;
@@ -2693,6 +3067,7 @@ export function createRivoApiApp(): express.Express {
     const bonusChoice: 'frame' | 'entrance' = rawChoice === 'entrance' ? 'entrance' : 'frame';
     try {
       const outcome = await withStoreLock(() => {
+        assertFeatureEnabled({ ...u, adminRole: req.adminRole }, 'dailyRewardsEnabled');
         ensureUserRecord({
           uid: u.uid,
           email: u.email,
@@ -2709,7 +3084,8 @@ export function createRivoApiApp(): express.Express {
         rewards: DAILY_LOGIN_REWARDS,
       });
     } catch (err: any) {
-      const statusCode = err?.code === 'ALREADY_CLAIMED' ? 409 : 400;
+      const statusCode =
+        err?.statusCode === 503 ? 503 : err?.code === 'ALREADY_CLAIMED' ? 409 : 400;
       res.status(statusCode).json({ error: err?.message || 'Unable to claim daily login reward.' });
     }
   });
@@ -2894,7 +3270,7 @@ export function createRivoApiApp(): express.Express {
     const limit = Math.min(50, Math.max(1, Number(req.query.limit || 24)));
 
     const filtered = Object.values(store.users)
-      .filter((u) => u.status === 'ACTIVE')
+      .filter((u) => isRealHumanUserRecord(u) && u.status === 'ACTIVE')
       .filter(
         (u) =>
           !q ||
@@ -3489,6 +3865,7 @@ export function createRivoApiApp(): express.Express {
     const u = req.authUser!;
     try {
       const room = await withStoreLock(() => {
+        assertFeatureEnabled({ ...u, adminRole: req.adminRole }, 'voiceRoomsEnabled');
         const owner = ensureUserRecord({
           uid: u.uid,
           email: u.email,
@@ -3542,7 +3919,7 @@ export function createRivoApiApp(): express.Express {
       });
       res.status(201).json({ room });
     } catch (err: any) {
-      res.status(400).json({ error: err.message || 'Could not create voice room.' });
+      res.status(err?.statusCode === 503 ? 503 : 400).json({ error: err.message || 'Could not create voice room.' });
     }
   });
 
@@ -4885,6 +5262,7 @@ export function createRivoApiApp(): express.Express {
         req.body?.idempotencyKey || req.headers['x-idempotency-key'] || ''
       ).trim();
       const outcome = await withStoreLock(() => {
+        assertFeatureEnabled({ ...u, adminRole: req.adminRole }, 'familiesEnabled');
         ensureUserRecord({
           uid: u.uid,
           email: u.email,
@@ -4912,7 +5290,7 @@ export function createRivoApiApp(): express.Express {
       }
       res.status(outcome.duplicate ? 200 : 201).json(outcome);
     } catch (err: any) {
-      res.status(400).json({ error: err?.message || 'Could not create family.' });
+      res.status(err?.statusCode === 503 ? 503 : 400).json({ error: err?.message || 'Could not create family.' });
     }
   });
 
@@ -5496,7 +5874,7 @@ export function createRivoApiApp(): express.Express {
   app.get(
     '/api/admin/badges/events',
     requireAuth,
-    requireAdminRole(['SUPER_ADMIN', 'EVENT_MANAGER', 'GIFT_MANAGER', 'MODERATOR']),
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'EVENT_MANAGER', 'GIFT_MANAGER', 'MODERATOR']),
     (_req: AuthedRequest, res) => {
       res.json({ grants: listRecentAdminEventBadgeGrants(150) });
     }
@@ -5505,7 +5883,7 @@ export function createRivoApiApp(): express.Express {
   app.post(
     '/api/admin/badges/event/upload',
     requireAuth,
-    requireAdminRole(['SUPER_ADMIN', 'EVENT_MANAGER']),
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'EVENT_MANAGER']),
     createRateLimiter(15, 60_000),
     async (req: AuthedRequest, res) => {
       try {
@@ -5531,7 +5909,7 @@ export function createRivoApiApp(): express.Express {
   app.post(
     '/api/admin/badges/grant-event',
     requireAuth,
-    requireAdminRole(['SUPER_ADMIN', 'EVENT_MANAGER']),
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'EVENT_MANAGER']),
     async (req: AuthedRequest, res) => {
       const actor = req.authUser!;
       const rawTarget = String(req.body?.targetIdentifier || req.body?.targetUid || '').trim();
@@ -5550,12 +5928,15 @@ export function createRivoApiApp(): express.Express {
           const store = getStore();
           const normalized = rawTarget.toLowerCase().replace(/^@/, '');
           const targetUser =
-            store.users[rawTarget] ||
+            (store.users[rawTarget] && isRealHumanUserRecord(store.users[rawTarget])
+              ? store.users[rawTarget]
+              : null) ||
             Object.values(store.users).find(
               (usr) =>
-                usr.rivoId.toLowerCase() === normalized ||
-                usr.rivoId.replace(/^rivo-/i, '').toLowerCase() === normalized.replace(/^rivo-/i, '') ||
-                usr.email.toLowerCase() === normalized
+                isRealHumanUserRecord(usr) &&
+                (usr.rivoId.toLowerCase() === normalized ||
+                  usr.rivoId.replace(/^rivo-/i, '').toLowerCase() === normalized.replace(/^rivo-/i, '') ||
+                  usr.email.toLowerCase() === normalized)
             );
           if (!targetUser) {
             throw new Error('No RIVO user matched that UID, RIVO ID, or email.');
@@ -5586,7 +5967,7 @@ export function createRivoApiApp(): express.Express {
   app.get(
     '/api/admin/bubbles/grants',
     requireAuth,
-    requireAdminRole(['SUPER_ADMIN', 'EVENT_MANAGER', 'GIFT_MANAGER', 'MODERATOR']),
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'EVENT_MANAGER', 'GIFT_MANAGER', 'MODERATOR']),
     (_req: AuthedRequest, res) => {
       res.json({ grants: listRecentAdminBubbleGrants(150) });
     }
@@ -5595,7 +5976,7 @@ export function createRivoApiApp(): express.Express {
   app.post(
     '/api/admin/bubbles/grant',
     requireAuth,
-    requireAdminRole(['SUPER_ADMIN', 'EVENT_MANAGER']),
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'EVENT_MANAGER']),
     async (req: AuthedRequest, res) => {
       const actor = req.authUser!;
       const rawTarget = String(req.body?.targetIdentifier || req.body?.targetUid || '').trim();
@@ -5617,13 +5998,16 @@ export function createRivoApiApp(): express.Express {
           const store = getStore();
           const normalized = rawTarget.toLowerCase().replace(/^@/, '');
           const targetUser =
-            store.users[rawTarget] ||
+            (store.users[rawTarget] && isRealHumanUserRecord(store.users[rawTarget])
+              ? store.users[rawTarget]
+              : null) ||
             Object.values(store.users).find(
               (usr) =>
-                usr.rivoId.toLowerCase() === normalized ||
-                usr.rivoId.replace(/^rivo-/i, '').toLowerCase() ===
-                  normalized.replace(/^rivo-/i, '') ||
-                usr.email.toLowerCase() === normalized
+                isRealHumanUserRecord(usr) &&
+                (usr.rivoId.toLowerCase() === normalized ||
+                  usr.rivoId.replace(/^rivo-/i, '').toLowerCase() ===
+                    normalized.replace(/^rivo-/i, '') ||
+                  usr.email.toLowerCase() === normalized)
             );
           if (!targetUser) {
             throw new Error('No RIVO user matched that UID, RIVO ID, or email.');
@@ -5656,7 +6040,7 @@ export function createRivoApiApp(): express.Express {
   app.get(
     '/api/admin/batches/overview',
     requireAuth,
-    requireAdminRole(['SUPER_ADMIN', 'EVENT_MANAGER', 'GIFT_MANAGER', 'FINANCE_ADMIN', 'MODERATOR']),
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'EVENT_MANAGER', 'GIFT_MANAGER', 'FINANCE_ADMIN', 'MODERATOR']),
     (req: AuthedRequest, res) => {
       const u = req.authUser!;
       const actorRole = req.adminRole!;
@@ -5668,6 +6052,7 @@ export function createRivoApiApp(): express.Express {
       const staffUsers =
         actorRole === 'SUPER_ADMIN'
           ? Object.values(store.users)
+              .filter(isRealHumanUserRecord)
               .map((member) => {
                 const resolvedRole = getAdminRoleForUser(
                   member.uid,
@@ -5700,7 +6085,7 @@ export function createRivoApiApp(): express.Express {
   app.get(
     '/api/admin/batches/user/:uid',
     requireAuth,
-    requireAdminRole(['SUPER_ADMIN', 'EVENT_MANAGER', 'GIFT_MANAGER', 'FINANCE_ADMIN', 'MODERATOR']),
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'EVENT_MANAGER', 'GIFT_MANAGER', 'FINANCE_ADMIN', 'MODERATOR']),
     (req: AuthedRequest, res) => {
       const targetUid = String(req.params.uid || '').trim();
       const store = getStore();
@@ -5727,7 +6112,7 @@ export function createRivoApiApp(): express.Express {
   app.post(
     '/api/admin/batches/definitions',
     requireAuth,
-    requireAdminRole(['SUPER_ADMIN', 'EVENT_MANAGER', 'GIFT_MANAGER', 'FINANCE_ADMIN', 'MODERATOR']),
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'EVENT_MANAGER', 'GIFT_MANAGER', 'FINANCE_ADMIN', 'MODERATOR']),
     async (req: AuthedRequest, res) => {
       const u = req.authUser!;
       const actorRole = req.adminRole!;
@@ -5756,7 +6141,7 @@ export function createRivoApiApp(): express.Express {
   app.patch(
     '/api/admin/batches/definitions/:batchId',
     requireAuth,
-    requireAdminRole(['SUPER_ADMIN', 'EVENT_MANAGER', 'GIFT_MANAGER', 'FINANCE_ADMIN', 'MODERATOR']),
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'EVENT_MANAGER', 'GIFT_MANAGER', 'FINANCE_ADMIN', 'MODERATOR']),
     async (req: AuthedRequest, res) => {
       const u = req.authUser!;
       const actorRole = req.adminRole!;
@@ -5817,7 +6202,7 @@ export function createRivoApiApp(): express.Express {
   app.post(
     '/api/admin/batches/manage',
     requireAuth,
-    requireAdminRole(['SUPER_ADMIN', 'EVENT_MANAGER', 'GIFT_MANAGER', 'FINANCE_ADMIN', 'MODERATOR']),
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'EVENT_MANAGER', 'GIFT_MANAGER', 'FINANCE_ADMIN', 'MODERATOR']),
     async (req: AuthedRequest, res) => {
       const u = req.authUser!;
       try {
@@ -6400,14 +6785,15 @@ export function createRivoApiApp(): express.Express {
   const handleIssueVoiceToken = async (req: AuthedRequest, res: express.Response) => {
     const u = req.authUser!;
     const roomId = String(req.body?.roomId || '').trim();
-    if (!roomId || roomId.length > 128) {
-      res.status(400).json({ error: 'roomId is required.' });
+    if (!roomId || roomId.length > 128 || !/^[A-Za-z0-9_.:-]+$/.test(roomId)) {
+      res.status(400).json({ error: 'Valid roomId is required.' });
       return;
     }
 
     const store = getStore();
     const room = store.rooms[roomId];
     const gameRoom = !room ? getGameRoom(roomId) : null;
+    const liveGameSession = !room && !gameRoom ? getLiveGameSession(roomId) : null;
     let isSeated = false;
     let isMutedByAdmin = false;
     let micsUnavailable = false;
@@ -6433,7 +6819,42 @@ export function createRivoApiApp(): express.Express {
       micsUnavailable = Boolean(room.micsUnavailable);
       displayName = participant.username || displayName;
     } else if (gameRoom) {
+      if (gameRoom.status === 'CANCELLED') {
+        res.status(400).json({ error: 'This match has been cancelled.' });
+        return;
+      }
       const player = gameRoom.players.find((p) => p.uid === u.uid);
+      if (!player) {
+        res.status(403).json({ error: 'You must be in this match to request a voice token.' });
+        return;
+      }
+      const rule = getResolvedGameRule(gameRoom.gameId, store.gameConfig);
+      if (store.gameConfig?.voiceChatGlobalEnabled === false || !rule.voiceEnabled || gameRoom.voiceEnabled === false) {
+        res.status(403).json({ error: 'Voice chat is currently disabled for this match.' });
+        return;
+      }
+      const isDeadSpaceSpectator =
+        gameRoom.gameId === 'space_traitor' &&
+        gameRoom.status === 'PLAYING' &&
+        Boolean(gameRoom.spaceTraitor) &&
+        gameRoom.spaceTraitor!.players[u.uid]?.alive === false &&
+        (gameRoom.spaceTraitor!.phase === 'EXPLORE' || gameRoom.spaceTraitor!.phase === 'MEETING');
+      if (isDeadSpaceSpectator) {
+        res.status(403).json({
+          error: 'Voice chat is isolated from living players while eliminated in Space Traitor.',
+        });
+        return;
+      }
+      isSeated = true;
+      isMutedByAdmin = false;
+      micsUnavailable = false;
+      displayName = player.username || displayName;
+    } else if (liveGameSession) {
+      if (liveGameSession.status === 'CANCELLED') {
+        res.status(400).json({ error: 'This match has been cancelled.' });
+        return;
+      }
+      const player = liveGameSession.players.find((p) => p.uid === u.uid);
       if (!player) {
         res.status(403).json({ error: 'You must be in this match to request a voice token.' });
         return;
@@ -7735,6 +8156,7 @@ export function createRivoApiApp(): express.Express {
     let savedImageAssetId: string | null = null;
     let savedVideoAssetId: string | null = null;
     try {
+      assertFeatureEnabled({ ...u, adminRole: req.adminRole }, 'communityGiftsEnabled');
       const name = String(req.body?.name || '').trim().slice(0, 48);
       const description = String(req.body?.description || '').trim().slice(0, 200);
       const price = Math.round(Number(req.body?.price || 0));
@@ -7846,7 +8268,7 @@ export function createRivoApiApp(): express.Express {
     } catch (err: any) {
       if (savedImageAssetId) deleteGiftMediaFile(savedImageAssetId);
       if (savedVideoAssetId) deleteGiftMediaFile(savedVideoAssetId);
-      res.status(400).json({ error: err.message || 'Could not submit custom gift.' });
+      res.status(err?.statusCode === 503 ? 503 : 400).json({ error: err.message || 'Could not submit custom gift.' });
     }
   });
 
@@ -8124,7 +8546,7 @@ export function createRivoApiApp(): express.Express {
             // 1. CP / Marriage partner gift -> Love points + CP level (0 RIVO Coins, 0 Charm)
             // 2. Normal AND Self-gifts:
             //    - Gifts <= 50 coins: Charm only (0 RIVO Coin return)
-            //    - Gifts > 50 coins: random RIVO Coins (30%–60%, capped < gift price and <= 5,000),
+            //    - Gifts > 50 coins: fixed deterministic RIVO Coins (35%, capped < gift price and <= 5,000),
             //      exact Charm (floor(totalPrice * 0.2)), and VIP points.
             // 3. User Level points -> 1 pt per 100 coins spent by sender on NON-SELF gifts (anti-farm).
             const shouldAwardEconomy = !isCpPartner;
@@ -8698,7 +9120,14 @@ export function createRivoApiApp(): express.Express {
         sendToUser(result.transaction.senderId, { type: 'wallet:updated', wallet: result.wallet });
         for (const tx of allTxs) {
           if (tx.receiverId !== result.transaction.senderId) {
-            sendToUser(tx.receiverId, { type: 'profile:gift_updated', receiverUid: tx.receiverId });
+            const recUser = getStore().users[tx.receiverId];
+            sendToUser(tx.receiverId, {
+              type: 'profile:gift_updated',
+              receiverUid: tx.receiverId,
+              receiverCharmReceived: recUser?.charmPoints ?? undefined,
+              receiverCharmLevel: recUser?.charmLevel ?? undefined,
+              receiverCharmTier: recUser?.charmTier ?? undefined,
+            });
           }
         }
 
@@ -8828,6 +9257,8 @@ export function createRivoApiApp(): express.Express {
           quantity: result.transaction.quantity,
           charmAwarded: notification.charmAwarded,
           receiverCharmReceived: result.receiver?.charmPoints ?? 0,
+          receiverCharmLevel: result.receiver?.charmLevel ?? 1,
+          receiverCharmTier: result.receiver?.charmTier,
           receiverUserLevel: result.receiver?.userLevel ?? 1,
           senderUserLevel: result.sender?.userLevel ?? 1,
           senderLevelPoints: result.sender?.levelPoints ?? 0,
@@ -8892,7 +9323,7 @@ export function createRivoApiApp(): express.Express {
   app.post(
     '/api/admin/dev/test-big-gift-banner',
     requireAuth,
-    requireAdminRole(['SUPER_ADMIN', 'EVENT_MANAGER', 'GIFT_MANAGER', 'FINANCE_ADMIN', 'MODERATOR']),
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'EVENT_MANAGER', 'GIFT_MANAGER', 'FINANCE_ADMIN', 'MODERATOR']),
     async (req: AuthedRequest, res) => {
       if (process.env.NODE_ENV === 'production' && process.env.ALLOW_DEV_TEST_ENDPOINTS !== 'true') {
         res.status(403).json({ error: 'Test broadcast endpoints are disabled in production builds.' });
@@ -9229,20 +9660,24 @@ export function createRivoApiApp(): express.Express {
         if (!PLAY_TOGETHER_GAME_MAP[gameId]) {
           throw new Error('Please choose a valid Play Together game.');
         }
-        const isPractice = Boolean(req.body?.isPractice);
-        const mode = isPractice
-          ? 'FREE'
-          : String(req.body?.mode || 'FREE').toUpperCase() === 'PAID'
-            ? 'PAID'
-            : 'FREE';
+        if (req.body?.isPractice) {
+          throw new Error('Bots and AI opponents are disabled. Play with real RIVO users.');
+        }
+        const isPractice = false;
+        const mode =
+          String(req.body?.mode || 'FREE').toUpperCase() === 'PAID' ? 'PAID' : 'FREE';
         const entryFeeCoins = isPractice ? 0 : Math.max(0, Math.floor(Number(req.body?.entryFeeCoins || 0)));
         const maxPlayers = Math.floor(Number(req.body?.maxPlayers || PLAY_TOGETHER_GAME_MAP[gameId].maxPlayers));
         const timeLimitSec = Math.floor(
           Number(req.body?.timeLimitSec || PLAY_TOGETHER_GAME_MAP[gameId].defaultTimeLimitSec || 30)
         );
-        const isPrivate = Boolean(isPractice || req.body?.isPrivate);
-        const password = !isPractice && req.body?.password ? String(req.body.password) : null;
+        const isPrivate = Boolean(req.body?.isPrivate);
+        const password = req.body?.password ? String(req.body.password) : null;
         const title = req.body?.title ? String(req.body.title) : null;
+        const voiceEnabled =
+          typeof req.body?.voiceEnabled === 'boolean' ? req.body.voiceEnabled : undefined;
+        const settings =
+          req.body?.settings && typeof req.body.settings === 'object' ? req.body.settings : null;
 
         const room = createUserGameRoom({
           gameId,
@@ -9254,6 +9689,8 @@ export function createRivoApiApp(): express.Express {
           isPrivate,
           password,
           title,
+          voiceEnabled,
+          settings,
           host: {
             uid: user.uid,
             rivoId: user.rivoId,
@@ -9264,9 +9701,7 @@ export function createRivoApiApp(): express.Express {
             level: user.userLevel || 1,
           },
         });
-        if (!isPractice) {
-          recordUserTaskActivity(user.uid, 'gamesPlayed', 1);
-        }
+        recordUserTaskActivity(user.uid, 'gamesPlayed', 1);
         return room;
       });
       broadcastUserGameRoom(created.id);
@@ -9466,7 +9901,36 @@ export function createRivoApiApp(): express.Express {
     }
   });
 
-  app.post('/api/game-rooms/:id/fill-bots', requireAuth, async (req: AuthedRequest, res) => {
+  app.post('/api/game-rooms/:id/fill-bots', requireAuth, (_req: AuthedRequest, res) => {
+    res.status(400).json({ error: 'Bots and AI opponents are disabled. Play with real RIVO users.' });
+  });
+
+  app.post('/api/game-rooms/:id/kick', requireAuth, async (req: AuthedRequest, res) => {
+    const u = req.authUser!;
+    const room = getGameRoom(req.params.id);
+    if (!room) {
+      res.status(404).json({ error: 'Game room not found.' });
+      return;
+    }
+    const targetUid = String(req.body?.targetUid || '').trim();
+    if (!targetUid) {
+      res.status(400).json({ error: 'targetUid is required.' });
+      return;
+    }
+    try {
+      const outcome = await withStoreLock(() => kickPlayerFromGameRoom(room, u.uid, targetUid));
+      broadcastUserGameRoom(room.id);
+      sendToUser(targetUid, { type: 'game_room:kicked', roomId: room.id, roomCode: room.roomCode });
+      if (outcome.refundedCoins > 0) {
+        sendToUser(targetUid, { type: 'wallet:updated', wallet: getWallet(targetUid) });
+      }
+      res.json({ ok: true, ...outcome, room: serializeGameRoomForUser(room, u.uid) });
+    } catch (err: any) {
+      res.status(400).json({ error: err.message || 'Could not remove player.' });
+    }
+  });
+
+  app.post('/api/game-rooms/:id/lock', requireAuth, async (req: AuthedRequest, res) => {
     const u = req.authUser!;
     const room = getGameRoom(req.params.id);
     if (!room) {
@@ -9474,14 +9938,69 @@ export function createRivoApiApp(): express.Express {
       return;
     }
     try {
-      await withStoreLock(() => fillPracticeBotsInUserGameRoom(room, u.uid));
+      const explicit = typeof req.body?.locked === 'boolean' ? req.body.locked : undefined;
+      await withStoreLock(() => toggleGameRoomLock(room, u.uid, explicit));
       broadcastUserGameRoom(room.id);
-      res.json({
-        room: serializeGameRoomForUser(room, u.uid),
-        walletBalance: getWallet(u.uid).balance,
-      });
+      res.json({ ok: true, isLocked: room.isLocked, room: serializeGameRoomForUser(room, u.uid) });
     } catch (err: any) {
-      res.status(400).json({ error: err.message });
+      res.status(400).json({ error: err.message || 'Could not update lock.' });
+    }
+  });
+
+  app.post('/api/game-rooms/:id/transfer-host', requireAuth, async (req: AuthedRequest, res) => {
+    const u = req.authUser!;
+    const room = getGameRoom(req.params.id);
+    if (!room) {
+      res.status(404).json({ error: 'Game room not found.' });
+      return;
+    }
+    const targetUid = String(req.body?.targetUid || '').trim();
+    try {
+      await withStoreLock(() => transferGameRoomHost(room, u.uid, targetUid));
+      broadcastUserGameRoom(room.id);
+      res.json({ ok: true, hostUid: room.hostUid, room: serializeGameRoomForUser(room, u.uid) });
+    } catch (err: any) {
+      res.status(400).json({ error: err.message || 'Could not transfer host ownership.' });
+    }
+  });
+
+  app.post('/api/game-rooms/:id/voice-toggle', requireAuth, async (req: AuthedRequest, res) => {
+    const u = req.authUser!;
+    const room = getGameRoom(req.params.id);
+    if (!room) {
+      res.status(404).json({ error: 'Game room not found.' });
+      return;
+    }
+    try {
+      const explicit = typeof req.body?.enabled === 'boolean' ? req.body.enabled : undefined;
+      await withStoreLock(() => toggleGameRoomVoice(room, u.uid, explicit));
+      broadcastUserGameRoom(room.id);
+      res.json({ ok: true, voiceEnabled: room.voiceEnabled, room: serializeGameRoomForUser(room, u.uid) });
+    } catch (err: any) {
+      res.status(400).json({ error: err.message || 'Could not toggle voice chat.' });
+    }
+  });
+
+  app.patch('/api/game-rooms/:id/settings', requireAuth, async (req: AuthedRequest, res) => {
+    const u = req.authUser!;
+    const room = getGameRoom(req.params.id);
+    if (!room) {
+      res.status(404).json({ error: 'Game room not found.' });
+      return;
+    }
+    try {
+      await withStoreLock(() =>
+        updateGameRoomSettings(room, u.uid, {
+          maxPlayers: typeof req.body?.maxPlayers === 'number' ? req.body.maxPlayers : undefined,
+          timeLimitSec: typeof req.body?.timeLimitSec === 'number' ? req.body.timeLimitSec : undefined,
+          isPrivate: typeof req.body?.isPrivate === 'boolean' ? req.body.isPrivate : undefined,
+          settings: req.body?.settings && typeof req.body.settings === 'object' ? req.body.settings : undefined,
+        })
+      );
+      broadcastUserGameRoom(room.id);
+      res.json({ ok: true, room: serializeGameRoomForUser(room, u.uid) });
+    } catch (err: any) {
+      res.status(400).json({ error: err.message || 'Could not update lobby settings.' });
     }
   });
 
@@ -9571,11 +10090,160 @@ export function createRivoApiApp(): express.Express {
 
   app.get('/api/games/hub-meta', requireAuth, (req: AuthedRequest, res) => {
     const u = req.authUser!;
+    const store = getStore();
     res.json({
       ...getUserGameHubMeta(u.uid),
+      ...getUserPerGameStatsSummary(u.uid),
       gameOnlineCounts: getLiveGameOnlineCounts(),
+      announcements: (store.gameAnnouncements || []).filter((a) => a.active).slice(0, 10),
+      tournaments: (store.gameTournaments || []).slice(0, 15),
+      gameAssetConfig: store.gameAssetConfig || {
+        disabledKartTracks: [],
+        disabledFishingLocations: [],
+        disabledBoardThemes: [],
+      },
       walletBalance: getWallet(u.uid).balance,
     });
+  });
+
+  app.get('/api/games/my-stats', requireAuth, (req: AuthedRequest, res) => {
+    const u = req.authUser!;
+    res.json(getUserPerGameStatsSummary(u.uid));
+  });
+
+  app.get('/api/games/history', requireAuth, (req: AuthedRequest, res) => {
+    const u = req.authUser!;
+    const gameId = typeof req.query.gameId === 'string' ? req.query.gameId : '';
+    const all = getStore().gameMatches || [];
+    const mine = all.filter((m) => {
+      if (gameId && m.gameType !== gameId) return false;
+      return Array.isArray(m.players) && m.players.some((p) => p.uid === u.uid);
+    });
+    res.json({ matches: mine.slice(0, 50) });
+  });
+
+  app.get('/api/games/announcements', requireAuth, (req: AuthedRequest, res) => {
+    const gameId = typeof req.query.gameId === 'string' ? req.query.gameId : '';
+    const list = (getStore().gameAnnouncements || []).filter(
+      (a) => a.active && (!gameId || a.gameId === 'ALL' || a.gameId === gameId)
+    );
+    res.json({ announcements: list.slice(0, 20) });
+  });
+
+  app.get('/api/games/assets', requireAuth, (_req: AuthedRequest, res) => {
+    res.json({
+      gameAssetConfig: getStore().gameAssetConfig || {
+        disabledKartTracks: [],
+        disabledFishingLocations: [],
+        disabledBoardThemes: [],
+      },
+    });
+  });
+
+  app.get('/api/games/tournaments', requireAuth, (req: AuthedRequest, res) => {
+    const gameId = typeof req.query.gameId === 'string' ? req.query.gameId : '';
+    const list = (getStore().gameTournaments || []).filter(
+      (t) => !gameId || t.gameId === gameId
+    );
+    res.json({ tournaments: list.slice(0, 30) });
+  });
+
+  app.post('/api/games/tournaments/:id/join', requireAuth, async (req: AuthedRequest, res) => {
+    const u = req.authUser!;
+    try {
+      const tournament = await withStoreLock(() => {
+        const store = getStore();
+        const t = (store.gameTournaments || []).find((x) => x.id === req.params.id);
+        if (!t) throw new Error('Tournament not found.');
+        if (t.status !== 'UPCOMING' && t.status !== 'LIVE') {
+          throw new Error('Registration is closed for this tournament.');
+        }
+        if (t.participants.some((p) => p.uid === u.uid)) {
+          return t;
+        }
+        if (t.participants.length >= t.maxParticipants) {
+          throw new Error('Tournament bracket is full.');
+        }
+        if (t.mode === 'PAID' && t.entryFeeCoins > 0) {
+          const wallet = getWallet(u.uid);
+          if (wallet.balance < t.entryFeeCoins) {
+            throw new Error(`Need ${t.entryFeeCoins} coins to enter this tournament.`);
+          }
+          const now = new Date().toISOString();
+          const before = wallet.balance;
+          wallet.balance -= t.entryFeeCoins;
+          wallet.totalSpent += t.entryFeeCoins;
+          wallet.updatedAt = now;
+          store.walletTransactions.unshift({
+            id: `wtx_${crypto.randomBytes(6).toString('hex')}`,
+            uid: u.uid,
+            type: 'GAME_ENTRY',
+            amount: -t.entryFeeCoins,
+            balanceBefore: before,
+            balanceAfter: wallet.balance,
+            idempotencyKey: `tourney_entry_${t.id}_${u.uid}`,
+            referenceId: t.id,
+            description: `Tournament entry: ${t.title}`,
+            createdAt: now,
+          });
+          appendCoinLedger({
+            userId: u.uid,
+            amount: -t.entryFeeCoins,
+            balanceAfter: wallet.balance,
+            type: 'GAME_ENTRY',
+            reference: t.id,
+            description: `Tournament entry: ${t.title}`,
+            time: now,
+          });
+        }
+        const user = ensureUserRecord({
+          uid: u.uid,
+          email: u.email,
+          emailVerified: u.emailVerified,
+          username: u.name,
+          avatarUrl: u.picture,
+        });
+        t.participants.push({
+          uid: user.uid,
+          username: user.username,
+          avatarUrl: user.avatarUrl,
+          score: 0,
+          joinedAt: new Date().toISOString(),
+        });
+        persistStore();
+        return t;
+      });
+      sendToUser(u.uid, { type: 'wallet:updated', wallet: getWallet(u.uid) });
+      res.json({ ok: true, tournament, walletBalance: getWallet(u.uid).balance });
+    } catch (err: any) {
+      res.status(400).json({ error: err.message || 'Could not join tournament.' });
+    }
+  });
+
+  app.post('/api/games/crash-report', requireAuth, messageLimiter, async (req: AuthedRequest, res) => {
+    const u = req.authUser!;
+    const entry = await withStoreLock(() => {
+      const store = getStore();
+      if (!Array.isArray(store.gameCrashLogs)) store.gameCrashLogs = [];
+      const user = store.users[u.uid];
+      const rec = {
+        id: `gcrash_${crypto.randomBytes(5).toString('hex')}`,
+        uid: u.uid,
+        username: user?.username || u.name,
+        gameId: String(req.body?.gameId || 'unknown').slice(0, 48),
+        roomId: req.body?.roomId ? String(req.body.roomId).slice(0, 64) : null,
+        message: String(req.body?.message || 'Client game error').slice(0, 500),
+        stack: req.body?.stack ? String(req.body.stack).slice(0, 2000) : undefined,
+        userAgent: String(req.headers['user-agent'] || '').slice(0, 250),
+        acknowledged: false,
+        createdAt: new Date().toISOString(),
+      };
+      store.gameCrashLogs.unshift(rec);
+      if (store.gameCrashLogs.length > 200) store.gameCrashLogs.length = 200;
+      persistStore();
+      return rec;
+    });
+    res.status(201).json({ ok: true, id: entry.id });
   });
 
   app.get('/api/games/:gameId/leaderboard', requireAuth, (req: AuthedRequest, res) => {
@@ -9675,6 +10343,57 @@ export function createRivoApiApp(): express.Express {
       });
     } catch (err: any) {
       res.status(400).json({ error: err.message || 'Could not start rematch.' });
+    }
+  });
+
+  app.post('/api/game-rooms/:id/pause', requireAuth, async (req: AuthedRequest, res) => {
+    const u = req.authUser!;
+    const room = getGameRoom(req.params.id);
+    if (!room) {
+      res.status(404).json({ error: 'Game room not found.' });
+      return;
+    }
+    try {
+      await withStoreLock(() => pauseUserGameRoom(room, u.uid));
+      broadcastUserGameRoom(room.id);
+      res.json({ room: serializeGameRoomForUser(room, u.uid) });
+    } catch (err: any) {
+      res.status(400).json({ error: err.message || 'Could not pause match.' });
+    }
+  });
+
+  app.post('/api/game-rooms/:id/resume', requireAuth, async (req: AuthedRequest, res) => {
+    const u = req.authUser!;
+    const room = getGameRoom(req.params.id);
+    if (!room) {
+      res.status(404).json({ error: 'Game room not found.' });
+      return;
+    }
+    try {
+      await withStoreLock(() => resumeUserGameRoom(room, u.uid));
+      broadcastUserGameRoom(room.id);
+      res.json({ room: serializeGameRoomForUser(room, u.uid) });
+    } catch (err: any) {
+      res.status(400).json({ error: err.message || 'Could not resume match.' });
+    }
+  });
+
+  app.post('/api/game-rooms/:id/restart', requireAuth, async (req: AuthedRequest, res) => {
+    const u = req.authUser!;
+    const room = getGameRoom(req.params.id);
+    if (!room) {
+      res.status(404).json({ error: 'Game room not found.' });
+      return;
+    }
+    try {
+      await withStoreLock(() => restartUserGameRoom(room, u.uid));
+      broadcastUserGameRoom(room.id);
+      res.json({
+        room: serializeGameRoomForUser(room, u.uid),
+        walletBalance: getWallet(u.uid).balance,
+      });
+    } catch (err: any) {
+      res.status(400).json({ error: err.message || 'Could not restart match.' });
     }
   });
 
@@ -9788,6 +10507,7 @@ export function createRivoApiApp(): express.Express {
     const u = req.authUser!;
     try {
       const session = await withStoreLock(() => {
+        assertFeatureEnabled({ ...u, adminRole: req.adminRole }, 'gamesEnabled');
         const user = ensureUserRecord({
           uid: u.uid,
           email: u.email,
@@ -9826,7 +10546,7 @@ export function createRivoApiApp(): express.Express {
         walletBalance: getWallet(u.uid).balance,
       });
     } catch (err: any) {
-      res.status(400).json({ error: err.message || 'Could not create game room.' });
+      res.status(err?.statusCode === 503 ? 503 : 400).json({ error: err.message || 'Could not create game room.' });
     }
   });
 
@@ -10062,75 +10782,758 @@ export function createRivoApiApp(): express.Express {
     }
   });
 
-  // ADMIN GAME MODES & PLATFORM REWARD POOL CONFIGURATION
-  app.get('/api/admin/games/config', requireAuth, requireAdminRole(['SUPER_ADMIN', 'EVENT_MANAGER', 'FINANCE_ADMIN']), (_req, res) => {
-    res.json({ gameConfig: getStore().gameConfig });
-  });
+  // ADMIN GAME MODES, CENTRAL GAME RULES & PLATFORM REWARD POOL CONFIGURATION
+  app.get(
+    '/api/admin/games/config',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'EVENT_MANAGER', 'FINANCE_ADMIN', 'MODERATOR']),
+    (_req, res) => {
+      const store = getStore();
+      const resolvedRules: Record<string, any> = {};
+      for (const item of PLAY_TOGETHER_GAMES) {
+        resolvedRules[item.id] = getResolvedGameRule(item.id, store.gameConfig);
+      }
+      res.json({
+        gameConfig: {
+          ...store.gameConfig,
+          gameRules: resolvedRules,
+        },
+      });
+    }
+  );
 
-  app.patch('/api/admin/games/config', requireAuth, requireAdminRole(['SUPER_ADMIN', 'EVENT_MANAGER', 'FINANCE_ADMIN']), async (req: AuthedRequest, res) => {
-    const u = req.authUser!;
-    try {
+  app.patch(
+    '/api/admin/games/config',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'EVENT_MANAGER', 'FINANCE_ADMIN']),
+    async (req: AuthedRequest, res) => {
+      const u = req.authUser!;
+      try {
+        const updated = await withStoreLock(() => {
+          const store = getStore();
+          if (Array.isArray(req.body?.entryModes)) {
+            const sanitized = req.body.entryModes.map((m: any) => {
+              const fee = Math.max(0, Math.floor(Number(m.entryFeeCoins) || 0));
+              const prize = Math.max(0, Math.floor(Number(m.winningPrizeCoins) || 0));
+              const rawId = typeof m.id === 'string' && m.id.trim()
+                ? m.id.trim().slice(0, 48)
+                : fee === 0
+                  ? 'mode_free'
+                  : `mode_${fee}`;
+              return {
+                id: rawId,
+                entryFeeCoins: fee,
+                winningPrizeCoins: prize,
+                enabled: Boolean(m.enabled),
+                label: String(
+                  m.label || (fee === 0 ? 'Friendly Match (Free)' : `${fee} Coins → Win ${prize}`)
+                ).slice(0, 60),
+              };
+            });
+            store.gameConfig.entryModes = sanitized;
+          }
+          if (typeof req.body?.voiceChatGlobalEnabled === 'boolean') {
+            store.gameConfig.voiceChatGlobalEnabled = req.body.voiceChatGlobalEnabled;
+          }
+          if (req.body?.gameRules && typeof req.body.gameRules === 'object') {
+            const nextRules: Record<string, any> = {
+              ...(store.gameConfig.gameRules || {}),
+            };
+            for (const item of PLAY_TOGETHER_GAMES) {
+              const incoming = req.body.gameRules[item.id];
+              const base = getResolvedGameRule(item.id, store.gameConfig);
+              if (incoming && typeof incoming === 'object') {
+                const minPlayers = Math.max(
+                  2,
+                  Math.min(10, Math.floor(Number(incoming.minPlayers ?? base.minPlayers) || base.minPlayers))
+                );
+                const maxPlayers = Math.max(
+                  minPlayers,
+                  Math.min(10, Math.floor(Number(incoming.maxPlayers ?? base.maxPlayers) || base.maxPlayers))
+                );
+                const turnTimeoutSec = Math.max(
+                  5,
+                  Math.min(120, Math.floor(Number(incoming.turnTimeoutSec ?? base.turnTimeoutSec) || base.turnTimeoutSec))
+                );
+                const offlineForfeitSec = Math.max(
+                  15,
+                  Math.min(300, Math.floor(Number(incoming.offlineForfeitSec ?? base.offlineForfeitSec) || base.offlineForfeitSec))
+                );
+                const matchDurationSec = Math.max(
+                  60,
+                  Math.min(3600, Math.floor(Number(incoming.matchDurationSec ?? base.matchDurationSec ?? 600) || 600))
+                );
+                const allowedModesRaw = Array.isArray(incoming.allowedModes)
+                  ? incoming.allowedModes.filter((m: any) => m === 'FREE' || m === 'PAID')
+                  : base.allowedModes || ['FREE', 'PAID'];
+                nextRules[item.id] = {
+                  enabled: typeof incoming.enabled === 'boolean' ? incoming.enabled : base.enabled,
+                  minPlayers,
+                  maxPlayers,
+                  turnTimeoutSec,
+                  offlineForfeitSec,
+                  pauseAllowed:
+                    typeof incoming.pauseAllowed === 'boolean'
+                      ? incoming.pauseAllowed
+                      : base.pauseAllowed,
+                  defaultVisibility:
+                    incoming.defaultVisibility === 'PRIVATE' ? 'PRIVATE' : 'PUBLIC',
+                  allowPrivate:
+                    typeof incoming.allowPrivate === 'boolean'
+                      ? incoming.allowPrivate
+                      : base.allowPrivate !== false,
+                  allowPublic:
+                    typeof incoming.allowPublic === 'boolean'
+                      ? incoming.allowPublic
+                      : base.allowPublic !== false,
+                  matchDurationSec,
+                  voiceEnabled:
+                    typeof incoming.voiceEnabled === 'boolean'
+                      ? incoming.voiceEnabled
+                      : base.voiceEnabled !== false,
+                  allowedModes: allowedModesRaw.length > 0 ? allowedModesRaw : ['FREE', 'PAID'],
+                };
+              } else {
+                nextRules[item.id] = base;
+              }
+            }
+            store.gameConfig.gameRules = nextRules;
+          }
+          store.gameConfig.updatedBy = u.email;
+          store.gameConfig.updatedAt = new Date().toISOString();
+          appendAuditLog({
+            actorUid: u.uid,
+            actorEmail: u.email,
+            actorRole: req.adminRole || store.users[u.uid]?.adminRole || 'SUPER_ADMIN',
+            action: 'GAME_CONFIG_UPDATED',
+            targetType: 'GAME_CONFIG',
+            targetId: 'global',
+            details: {
+              entryModesCount: store.gameConfig.entryModes.length,
+              hasGameRulesUpdate: Boolean(req.body?.gameRules),
+            },
+          });
+          persistStore();
+          return store.gameConfig;
+        });
+        res.json({ gameConfig: updated });
+      } catch (err: any) {
+        res.status(400).json({ error: err.message || 'Could not update game configuration.' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/admin/games/pool/fund',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'FINANCE_ADMIN']),
+    async (req: AuthedRequest, res) => {
+      const u = req.authUser!;
+      const rawAmount = req.body?.amount ?? req.body?.amountCoins;
+      const amount = Math.floor(Number(rawAmount) || 0);
+      if (!Number.isFinite(amount) || amount <= 0 || amount > 10_000_000) {
+        res.status(400).json({ error: 'Provide a valid positive funding amount (1 to 10,000,000 coins).' });
+        return;
+      }
       const updated = await withStoreLock(() => {
         const store = getStore();
-        if (Array.isArray(req.body?.entryModes)) {
-          const sanitized = req.body.entryModes.map((m: any) => {
-            const fee = Math.max(0, Math.floor(Number(m.entryFeeCoins) || 0));
-            const prize = Math.max(0, Math.floor(Number(m.winningPrizeCoins) || 0));
-            return {
-              entryFeeCoins: fee,
-              winningPrizeCoins: prize,
-              enabled: Boolean(m.enabled),
-              label: String(m.label || (fee === 0 ? 'Friendly Match (Free)' : `${fee} Coins → Win ${prize}`)).slice(0, 60),
-            };
-          });
-          store.gameConfig.entryModes = sanitized;
-        }
+        store.gameConfig.platformRewardPoolBalance += amount;
         store.gameConfig.updatedBy = u.email;
         store.gameConfig.updatedAt = new Date().toISOString();
         appendAuditLog({
           actorUid: u.uid,
           actorEmail: u.email,
-          actorRole: store.users[u.uid]?.adminRole || 'SUPER_ADMIN',
-          action: 'GAME_CONFIG_UPDATED',
+          actorRole: req.adminRole || store.users[u.uid]?.adminRole || 'SUPER_ADMIN',
+          action: 'GAME_REWARD_POOL_FUNDED',
           targetType: 'GAME_CONFIG',
-          targetId: 'global',
-          details: { entryModesCount: store.gameConfig.entryModes.length },
+          targetId: 'platform_reward_pool',
+          details: { addedCoins: amount, newBalance: store.gameConfig.platformRewardPoolBalance },
         });
         persistStore();
         return store.gameConfig;
       });
       res.json({ gameConfig: updated });
-    } catch (err: any) {
-      res.status(400).json({ error: err.message || 'Could not update game configuration.' });
     }
-  });
+  );
 
-  app.post('/api/admin/games/pool/fund', requireAuth, requireAdminRole(['SUPER_ADMIN', 'FINANCE_ADMIN']), async (req: AuthedRequest, res) => {
-    const u = req.authUser!;
-    const amount = Math.floor(Number(req.body?.amount) || 0);
-    if (!Number.isFinite(amount) || amount <= 0 || amount > 10_000_000) {
-      res.status(400).json({ error: 'Provide a valid positive funding amount (1 to 10,000,000 coins).' });
-      return;
+  app.get(
+    '/api/admin/game-rooms',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'MODERATOR', 'EVENT_MANAGER', 'FINANCE_ADMIN']),
+    (_req, res) => {
+      res.json({ rooms: listAllGameRoomsForAdmin() });
     }
-    const updated = await withStoreLock(() => {
-      const store = getStore();
-      store.gameConfig.platformRewardPoolBalance += amount;
-      store.gameConfig.updatedBy = u.email;
-      store.gameConfig.updatedAt = new Date().toISOString();
-      appendAuditLog({
-        actorUid: u.uid,
-        actorEmail: u.email,
-        actorRole: store.users[u.uid]?.adminRole || 'SUPER_ADMIN',
-        action: 'GAME_REWARD_POOL_FUNDED',
-        targetType: 'GAME_CONFIG',
-        targetId: 'platform_reward_pool',
-        details: { addedCoins: amount, newBalance: store.gameConfig.platformRewardPoolBalance },
+  );
+
+  app.post(
+    '/api/admin/game-rooms/:id/cancel',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'MODERATOR']),
+    async (req: AuthedRequest, res) => {
+      const actor = req.authUser!;
+      const room = getGameRoom(req.params.id);
+      if (!room) {
+        res.status(404).json({ error: 'Game room not found.' });
+        return;
+      }
+      if (room.status === 'FINISHED' || room.status === 'CANCELLED') {
+        res.status(400).json({ error: `Cannot cancel a match that is already ${room.status}.` });
+        return;
+      }
+      const reason =
+        String(req.body?.reason || '').trim().slice(0, 180) ||
+        `Force cancelled by admin (${actor.email})`;
+      const affectedUids = room.players.map((p) => p.uid);
+
+      const outcome = await withStoreLock(() => {
+        const resCancel = cancelUserGameRoom(room, reason);
+        appendAuditLog({
+          actorUid: actor.uid,
+          actorEmail: actor.email,
+          actorRole: req.adminRole!,
+          action: 'GAME_ROOM_FORCE_CANCELLED',
+          targetType: 'GAME_ROOM',
+          targetId: room.id,
+          details: {
+            roomCode: room.roomCode,
+            gameId: room.gameId,
+            reason,
+            totalRefundedCoins: resCancel.totalRefundedCoins,
+            refundedCount: resCancel.refundedCount,
+          },
+        });
+        persistStore();
+        return resCancel;
       });
-      persistStore();
-      return store.gameConfig;
-    });
-    res.json({ gameConfig: updated });
-  });
+
+      broadcastUserGameRoom(room.id);
+      for (const uid of affectedUids) {
+        sendToUser(uid, { type: 'wallet:updated', wallet: getWallet(uid) });
+      }
+      res.json({
+        ok: true,
+        room: serializeGameRoomForUser(room, actor.uid),
+        ...outcome,
+      });
+    }
+  );
+
+  // ---- EXTENDED GAME ADMIN APIS (18-MODULE CONTROL CENTRE) ----
+  app.get(
+    '/api/admin/games/stats',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'MODERATOR', 'EVENT_MANAGER', 'FINANCE_ADMIN']),
+    (_req, res) => {
+      const store = getStore();
+      const onlineByGame = getLiveGameOnlineCounts();
+      const liveRooms = listAllGameRoomsForAdmin();
+      const matches = store.gameMatches || [];
+      const perGame = PLAY_TOGETHER_GAMES.map((spec) => {
+        const gm = matches.filter((m) => m.gameType === spec.id);
+        const activeRooms = liveRooms.filter((r) => r.gameId === spec.id && (r.status === 'WAITING' || r.status === 'PLAYING'));
+        return {
+          gameId: spec.id,
+          name: spec.name,
+          livePlayers: onlineByGame[spec.id] || 0,
+          activeRooms: activeRooms.length,
+          totalMatches: gm.length,
+          totalEscrowCoins: gm.reduce((s, m) => s + Math.max(0, Number(m.collectedPotCoins || 0)), 0),
+          totalPayoutCoins: gm.reduce((s, m) => s + Math.max(0, Number(m.winningPrizeCoins || 0)), 0),
+        };
+      });
+      res.json({
+        totalMatches: matches.length,
+        totalLivePlayers: Object.values(onlineByGame).reduce((s, n) => s + n, 0),
+        activeRoomsCount: liveRooms.filter((r) => r.status === 'WAITING' || r.status === 'PLAYING').length,
+        pendingSuspiciousCount: (store.gameSuspiciousLogs || []).filter((x) => !x.reviewed).length,
+        openCrashLogsCount: (store.gameCrashLogs || []).filter((x) => !x.acknowledged).length,
+        tournamentsCount: (store.gameTournaments || []).length,
+        quizQuestionsCount: (store.quizQuestions || []).length,
+        perGame,
+      });
+    }
+  );
+
+  app.get(
+    '/api/admin/games/matches',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'MODERATOR', 'EVENT_MANAGER', 'FINANCE_ADMIN']),
+    (req, res) => {
+      const gameId = typeof req.query.gameId === 'string' ? req.query.gameId : '';
+      const all = (getStore().gameMatches || []).filter((m) => !gameId || m.gameType === gameId);
+      res.json({ matches: all.slice(0, 150) });
+    }
+  );
+
+  app.get(
+    '/api/admin/games/quiz-questions',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'MODERATOR', 'EVENT_MANAGER']),
+    (_req, res) => {
+      res.json({ questions: getStore().quizQuestions || [] });
+    }
+  );
+
+  app.post(
+    '/api/admin/games/quiz-questions',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'EVENT_MANAGER']),
+    async (req: AuthedRequest, res) => {
+      const actor = req.authUser!;
+      try {
+        const prompt = String(req.body?.prompt || '').trim().slice(0, 240);
+        const category = String(req.body?.category || 'General Knowledge').trim().slice(0, 48);
+        const difficulty = (['EASY', 'MEDIUM', 'HARD'].includes(String(req.body?.difficulty || '').toUpperCase())
+          ? String(req.body.difficulty).toUpperCase()
+          : 'MEDIUM') as 'EASY' | 'MEDIUM' | 'HARD';
+        const optionsRaw = Array.isArray(req.body?.options) ? req.body.options : [];
+        if (!prompt || optionsRaw.length !== 4 || optionsRaw.some((o: any) => !String(o || '').trim())) {
+          throw new Error('Provide a prompt and exactly 4 non-empty options.');
+        }
+        const correctIndex = Math.max(0, Math.min(3, Math.floor(Number(req.body?.correctIndex) || 0))) as 0 | 1 | 2 | 3;
+        const created = await withStoreLock(() => {
+          const store = getStore();
+          if (!Array.isArray(store.quizQuestions)) store.quizQuestions = [];
+          const rec = {
+            id: `qq_${crypto.randomBytes(5).toString('hex')}`,
+            category,
+            difficulty,
+            prompt,
+            options: [
+              String(optionsRaw[0]).trim().slice(0, 80),
+              String(optionsRaw[1]).trim().slice(0, 80),
+              String(optionsRaw[2]).trim().slice(0, 80),
+              String(optionsRaw[3]).trim().slice(0, 80),
+            ] as [string, string, string, string],
+            correctIndex,
+            approved: typeof req.body?.approved === 'boolean' ? req.body.approved : true,
+            createdBy: actor.email,
+            createdAt: new Date().toISOString(),
+          };
+          store.quizQuestions.unshift(rec);
+          persistStore();
+          return rec;
+        });
+        res.status(201).json({ question: created });
+      } catch (err: any) {
+        res.status(400).json({ error: err.message || 'Could not create quiz question.' });
+      }
+    }
+  );
+
+  app.patch(
+    '/api/admin/games/quiz-questions/:id',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'MODERATOR', 'EVENT_MANAGER']),
+    async (req: AuthedRequest, res) => {
+      try {
+        const updated = await withStoreLock(() => {
+          const store = getStore();
+          const q = (store.quizQuestions || []).find((x) => x.id === req.params.id);
+          if (!q) throw new Error('Quiz question not found.');
+          if (typeof req.body?.prompt === 'string' && req.body.prompt.trim()) q.prompt = req.body.prompt.trim().slice(0, 240);
+          if (typeof req.body?.category === 'string' && req.body.category.trim()) q.category = req.body.category.trim().slice(0, 48);
+          if (typeof req.body?.difficulty === 'string' && ['EASY', 'MEDIUM', 'HARD'].includes(req.body.difficulty.toUpperCase())) {
+            q.difficulty = req.body.difficulty.toUpperCase() as 'EASY' | 'MEDIUM' | 'HARD';
+          }
+          if (Array.isArray(req.body?.options) && req.body.options.length === 4) {
+            q.options = req.body.options.map((o: any) => String(o || '').trim().slice(0, 80)) as [string, string, string, string];
+          }
+          if (typeof req.body?.correctIndex === 'number') {
+            q.correctIndex = Math.max(0, Math.min(3, Math.floor(req.body.correctIndex))) as 0 | 1 | 2 | 3;
+          }
+          if (typeof req.body?.approved === 'boolean') q.approved = req.body.approved;
+          q.updatedAt = new Date().toISOString();
+          persistStore();
+          return q;
+        });
+        res.json({ question: updated });
+      } catch (err: any) {
+        res.status(400).json({ error: err.message });
+      }
+    }
+  );
+
+  app.delete(
+    '/api/admin/games/quiz-questions/:id',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'EVENT_MANAGER']),
+    async (req, res) => {
+      await withStoreLock(() => {
+        const store = getStore();
+        store.quizQuestions = (store.quizQuestions || []).filter((x) => x.id !== req.params.id);
+        persistStore();
+      });
+      res.json({ ok: true });
+    }
+  );
+
+  app.get(
+    '/api/admin/games/tournaments',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'MODERATOR', 'EVENT_MANAGER', 'FINANCE_ADMIN']),
+    (_req, res) => {
+      res.json({ tournaments: getStore().gameTournaments || [] });
+    }
+  );
+
+  app.post(
+    '/api/admin/games/tournaments',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'EVENT_MANAGER']),
+    async (req: AuthedRequest, res) => {
+      const actor = req.authUser!;
+      try {
+        const title = String(req.body?.title || '').trim().slice(0, 80);
+        const gameId = String(req.body?.gameId || 'ludo_royale');
+        if (!title || !PLAY_TOGETHER_GAME_MAP[gameId as PlayTogetherGameId]) {
+          throw new Error('Provide a valid tournament title and gameId.');
+        }
+        const created = await withStoreLock(() => {
+          const store = getStore();
+          if (!Array.isArray(store.gameTournaments)) store.gameTournaments = [];
+          const now = new Date().toISOString();
+          const rec = {
+            id: `gtour_${crypto.randomBytes(5).toString('hex')}`,
+            title,
+            description: String(req.body?.description || '').trim().slice(0, 260),
+            gameId,
+            mode: (req.body?.mode === 'PAID' ? 'PAID' : 'FREE') as 'FREE' | 'PAID',
+            entryFeeCoins: Math.max(0, Math.floor(Number(req.body?.entryFeeCoins || 0))),
+            prizePoolCoins: Math.max(0, Math.floor(Number(req.body?.prizePoolCoins || 0))),
+            maxParticipants: Math.max(2, Math.min(128, Math.floor(Number(req.body?.maxParticipants || 16)))),
+            participants: [],
+            status: 'UPCOMING' as const,
+            startsAt: String(req.body?.startsAt || now),
+            endsAt: String(req.body?.endsAt || new Date(Date.now() + 86_400_000).toISOString()),
+            winnerUid: null,
+            winnerName: null,
+            createdBy: actor.email,
+            createdAt: now,
+          };
+          store.gameTournaments.unshift(rec);
+          persistStore();
+          return rec;
+        });
+        res.status(201).json({ tournament: created });
+      } catch (err: any) {
+        res.status(400).json({ error: err.message });
+      }
+    }
+  );
+
+  app.patch(
+    '/api/admin/games/tournaments/:id',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'EVENT_MANAGER']),
+    async (req: AuthedRequest, res) => {
+      try {
+        const updated = await withStoreLock(() => {
+          const store = getStore();
+          const t = (store.gameTournaments || []).find((x) => x.id === req.params.id);
+          if (!t) throw new Error('Tournament not found.');
+          if (typeof req.body?.status === 'string' && ['UPCOMING', 'LIVE', 'COMPLETED', 'CANCELLED'].includes(req.body.status)) {
+            t.status = req.body.status as any;
+          }
+          if (typeof req.body?.winnerUid === 'string' && req.body.winnerUid) {
+            const winnerUid = String(req.body.winnerUid);
+            const wp = t.participants.find((p) => p.uid === winnerUid);
+            t.winnerUid = winnerUid;
+            t.winnerName = wp?.username || store.users[winnerUid]?.username || winnerUid;
+            if (t.status === 'COMPLETED' && t.prizePoolCoins > 0) {
+              const idemKey = `tourney_prize_${t.id}_${winnerUid}`;
+              if (!store.walletTransactions.some((tx) => tx.idempotencyKey === idemKey)) {
+                const wallet = getWallet(winnerUid);
+                const before = wallet.balance;
+                wallet.balance += t.prizePoolCoins;
+                wallet.updatedAt = new Date().toISOString();
+                store.walletTransactions.unshift({
+                  id: `wtx_${crypto.randomBytes(6).toString('hex')}`,
+                  uid: winnerUid,
+                  type: 'GAME_PRIZE',
+                  amount: t.prizePoolCoins,
+                  balanceBefore: before,
+                  balanceAfter: wallet.balance,
+                  idempotencyKey: idemKey,
+                  referenceId: t.id,
+                  description: `Tournament Winner Prize: ${t.title}`,
+                  createdAt: wallet.updatedAt,
+                });
+                appendCoinLedger({
+                  userId: winnerUid,
+                  amount: t.prizePoolCoins,
+                  balanceAfter: wallet.balance,
+                  type: 'GAME_PRIZE',
+                  reference: t.id,
+                  description: `Tournament Winner Prize: ${t.title}`,
+                  time: wallet.updatedAt,
+                });
+              }
+            }
+          }
+          persistStore();
+          return t;
+        });
+        if (updated.winnerUid) {
+          sendToUser(updated.winnerUid, { type: 'wallet:updated', wallet: getWallet(updated.winnerUid) });
+        }
+        res.json({ tournament: updated });
+      } catch (err: any) {
+        res.status(400).json({ error: err.message });
+      }
+    }
+  );
+
+  app.delete(
+    '/api/admin/games/tournaments/:id',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'EVENT_MANAGER']),
+    async (req, res) => {
+      await withStoreLock(() => {
+        const store = getStore();
+        store.gameTournaments = (store.gameTournaments || []).filter((x) => x.id !== req.params.id);
+        persistStore();
+      });
+      res.json({ ok: true });
+    }
+  );
+
+  app.post(
+    '/api/admin/games/leaderboard/reset',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'EVENT_MANAGER']),
+    async (req: AuthedRequest, res) => {
+      const actor = req.authUser!;
+      const gameId = typeof req.body?.gameId === 'string' ? req.body.gameId : 'ALL';
+      await withStoreLock(() => {
+        const store = getStore();
+        if (!store.weeklyGameLeaderboard) store.weeklyGameLeaderboard = {};
+        if (gameId === 'ALL') {
+          store.weeklyGameLeaderboard = {};
+        } else {
+          for (const wk of Object.keys(store.weeklyGameLeaderboard)) {
+            if (store.weeklyGameLeaderboard[wk]) {
+              delete store.weeklyGameLeaderboard[wk][gameId];
+            }
+          }
+        }
+        appendAuditLog({
+          actorUid: actor.uid,
+          actorEmail: actor.email,
+          actorRole: req.adminRole || 'SUPER_ADMIN',
+          action: 'GAME_LEADERBOARD_RESET',
+          targetType: 'GAME_CONFIG',
+          targetId: gameId,
+          details: { gameId },
+        });
+        persistStore();
+      });
+      res.json({ ok: true, gameId });
+    }
+  );
+
+  app.get(
+    '/api/admin/games/assets',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'MODERATOR', 'EVENT_MANAGER']),
+    (_req, res) => {
+      res.json({
+        gameAssetConfig: getStore().gameAssetConfig || {
+          disabledKartTracks: [],
+          disabledFishingLocations: [],
+          disabledBoardThemes: [],
+        },
+      });
+    }
+  );
+
+  app.patch(
+    '/api/admin/games/assets',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'EVENT_MANAGER']),
+    async (req: AuthedRequest, res) => {
+      const actor = req.authUser!;
+      const updated = await withStoreLock(() => {
+        const store = getStore();
+        const prev = store.gameAssetConfig || {
+          disabledKartTracks: [],
+          disabledFishingLocations: [],
+          disabledBoardThemes: [],
+        };
+        store.gameAssetConfig = {
+          disabledKartTracks: Array.isArray(req.body?.disabledKartTracks)
+            ? req.body.disabledKartTracks.map(String)
+            : prev.disabledKartTracks,
+          disabledFishingLocations: Array.isArray(req.body?.disabledFishingLocations)
+            ? req.body.disabledFishingLocations.map(String)
+            : prev.disabledFishingLocations,
+          disabledBoardThemes: Array.isArray(req.body?.disabledBoardThemes)
+            ? req.body.disabledBoardThemes.map(String)
+            : prev.disabledBoardThemes,
+          updatedBy: actor.email,
+          updatedAt: new Date().toISOString(),
+        };
+        persistStore();
+        return store.gameAssetConfig;
+      });
+      res.json({ gameAssetConfig: updated });
+    }
+  );
+
+  app.get(
+    '/api/admin/games/reports',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'MODERATOR']),
+    (_req, res) => {
+      const reports = (getStore().reports || []).filter(
+        (r) => r.targetType === 'USER' || r.reason.toLowerCase().includes('game') || r.details.toLowerCase().includes('game')
+      );
+      res.json({ reports: reports.slice(0, 100) });
+    }
+  );
+
+  app.get(
+    '/api/admin/games/suspicious',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'MODERATOR']),
+    (_req, res) => {
+      res.json({ logs: (getStore().gameSuspiciousLogs || []).slice(0, 150) });
+    }
+  );
+
+  app.patch(
+    '/api/admin/games/suspicious/:id',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'MODERATOR']),
+    async (req: AuthedRequest, res) => {
+      const actor = req.authUser!;
+      const updated = await withStoreLock(() => {
+        const store = getStore();
+        const item = (store.gameSuspiciousLogs || []).find((x) => x.id === req.params.id);
+        if (!item) return null;
+        item.reviewed = typeof req.body?.reviewed === 'boolean' ? req.body.reviewed : true;
+        item.reviewedBy = actor.email;
+        persistStore();
+        return item;
+      });
+      if (!updated) {
+        res.status(404).json({ error: 'Suspicious log not found.' });
+        return;
+      }
+      res.json({ log: updated });
+    }
+  );
+
+  app.get(
+    '/api/admin/games/crashes',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'MODERATOR']),
+    (_req, res) => {
+      res.json({ crashes: (getStore().gameCrashLogs || []).slice(0, 150) });
+    }
+  );
+
+  app.patch(
+    '/api/admin/games/crashes/:id',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'MODERATOR']),
+    async (req, res) => {
+      const updated = await withStoreLock(() => {
+        const store = getStore();
+        const item = (store.gameCrashLogs || []).find((x) => x.id === req.params.id);
+        if (!item) return null;
+        item.acknowledged = typeof req.body?.acknowledged === 'boolean' ? req.body.acknowledged : true;
+        persistStore();
+        return item;
+      });
+      if (!updated) {
+        res.status(404).json({ error: 'Crash log not found.' });
+        return;
+      }
+      res.json({ crash: updated });
+    }
+  );
+
+  app.get(
+    '/api/admin/games/announcements',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'MODERATOR', 'EVENT_MANAGER']),
+    (_req, res) => {
+      res.json({ announcements: getStore().gameAnnouncements || [] });
+    }
+  );
+
+  app.post(
+    '/api/admin/games/announcements',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'EVENT_MANAGER']),
+    async (req: AuthedRequest, res) => {
+      const actor = req.authUser!;
+      const title = String(req.body?.title || '').trim().slice(0, 100);
+      const body = String(req.body?.body || '').trim().slice(0, 400);
+      if (!title || !body) {
+        res.status(400).json({ error: 'Announcement title and message are required.' });
+        return;
+      }
+      const created = await withStoreLock(() => {
+        const store = getStore();
+        if (!Array.isArray(store.gameAnnouncements)) store.gameAnnouncements = [];
+        const rec = {
+          id: `gann_${crypto.randomBytes(5).toString('hex')}`,
+          title,
+          body,
+          gameId: String(req.body?.gameId || 'ALL').slice(0, 48),
+          severity: (['INFO', 'EVENT', 'WARNING'].includes(String(req.body?.severity || '').toUpperCase())
+            ? String(req.body.severity).toUpperCase()
+            : 'INFO') as 'INFO' | 'EVENT' | 'WARNING',
+          active: typeof req.body?.active === 'boolean' ? req.body.active : true,
+          createdBy: actor.email,
+          createdAt: new Date().toISOString(),
+        };
+        store.gameAnnouncements.unshift(rec);
+        persistStore();
+        return rec;
+      });
+      res.status(201).json({ announcement: created });
+    }
+  );
+
+  app.patch(
+    '/api/admin/games/announcements/:id',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'EVENT_MANAGER']),
+    async (req, res) => {
+      const updated = await withStoreLock(() => {
+        const store = getStore();
+        const item = (store.gameAnnouncements || []).find((x) => x.id === req.params.id);
+        if (!item) return null;
+        if (typeof req.body?.title === 'string') item.title = req.body.title.trim().slice(0, 100);
+        if (typeof req.body?.body === 'string') item.body = req.body.body.trim().slice(0, 400);
+        if (typeof req.body?.active === 'boolean') item.active = req.body.active;
+        persistStore();
+        return item;
+      });
+      if (!updated) {
+        res.status(404).json({ error: 'Announcement not found.' });
+        return;
+      }
+      res.json({ announcement: updated });
+    }
+  );
+
+  app.delete(
+    '/api/admin/games/announcements/:id',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'EVENT_MANAGER']),
+    async (req, res) => {
+      await withStoreLock(() => {
+        const store = getStore();
+        store.gameAnnouncements = (store.gameAnnouncements || []).filter((x) => x.id !== req.params.id);
+        persistStore();
+      });
+      res.json({ ok: true });
+    }
+  );
 
   // --------------------------------------------------------------------------
   // EVENTS & MODERATION REPORTS
@@ -10180,21 +11583,39 @@ export function createRivoApiApp(): express.Express {
   app.get(
     '/api/admin/overview',
     requireAuth,
-    requireAdminRole(['SUPER_ADMIN', 'FINANCE_ADMIN', 'MODERATOR', 'GIFT_MANAGER', 'EVENT_MANAGER']),
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'FINANCE_ADMIN', 'MODERATOR', 'GIFT_MANAGER', 'EVENT_MANAGER', 'SUPPORT_STAFF']),
     (req: AuthedRequest, res) => {
       const store = getStore();
-      const users = Object.values(store.users);
-      const totalCoins = Object.values(store.wallets).reduce((acc, w) => acc + w.balance, 0);
+      const users = Object.values(store.users).filter(isRealHumanUserRecord);
+      const totalCoins = users.reduce((acc, u) => acc + Math.max(0, getWallet(u.uid).balance || 0), 0);
       const approvedPayments = store.paymentRequests.filter((p) => p.status === 'APPROVED');
       const rechargeRevenueInr = approvedPayments.reduce((acc, p) => acc + p.amountInr, 0);
       const pendingPayments = store.paymentRequests.filter((p) => p.status === 'PENDING').length;
+
+      const wsLiveUids = new Set<string>();
+      for (const client of wsClients) {
+        if (client.uid && client.ws.readyState === WebSocket.OPEN) {
+          wsLiveUids.add(client.uid);
+        }
+      }
+      const voiceLiveUids = new Set<string>();
+      for (const r of Object.values(store.rooms)) {
+        if (r.status !== 'OPEN') continue;
+        for (const p of r.participants) voiceLiveUids.add(p.uid);
+        for (const s of r.seats) {
+          if (s.occupantUid) voiceLiveUids.add(s.occupantUid);
+        }
+      }
+      const liveOnlineUsersCount = users.filter(
+        (u) => u.isOnline || wsLiveUids.has(u.uid) || voiceLiveUids.has(u.uid)
+      ).length;
 
       res.json({
         adminRole: req.adminRole,
         metrics: {
           totalUsers: users.length,
           activeUsers: users.filter((u) => u.status === 'ACTIVE').length,
-          onlineUsers: users.filter((u) => u.isOnline).length,
+          onlineUsers: liveOnlineUsersCount,
           totalRooms: Object.keys(store.rooms).length,
           openRooms: Object.values(store.rooms).filter((r) => r.status === 'OPEN').length,
           totalCoinCirculation: totalCoins,
@@ -10204,32 +11625,176 @@ export function createRivoApiApp(): express.Express {
           totalGiftVolumeCoins: store.giftTransactions.reduce((a, g) => a + g.totalCoins, 0),
           vipMembersCount: users.filter((u) => u.vipLevel > 0).length,
           openReports: store.reports.filter((r) => r.status === 'OPEN').length,
-          liveGameSessions: listLiveGameSessions().length,
+          liveGameSessions: listLiveGameSessions().length + listAllGameRoomsForAdmin().filter((r) => r.status !== 'CANCELLED' && r.status !== 'FINISHED').length,
+          familiesCount: (store.families || []).length,
+          bffBondsCount: Object.keys(store.bffBonds || {}).length,
         },
-        recentAuditLogs: store.auditLogs.slice(0, 20),
+        recentAuditLogs: req.adminRole === 'SUPPORT_STAFF' ? [] : store.auditLogs.slice(0, 20),
       });
     }
   );
 
-  // Admin: Users
+  // Admin: Real-Time Online Users Monitor
+  app.get(
+    '/api/admin/online-users',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'MODERATOR', 'FINANCE_ADMIN', 'SUPPORT_STAFF']),
+    (_req: AuthedRequest, res) => {
+      const store = getStore();
+      const wsOnlineUids = new Set<string>();
+      for (const client of wsClients) {
+        if (client.uid && client.ws.readyState === WebSocket.OPEN) {
+          wsOnlineUids.add(client.uid);
+        }
+      }
+
+      const voiceRoomByUid = new Map<string, { roomId: string; roomTitle: string }>();
+      for (const r of Object.values(store.rooms)) {
+        if (r.status !== 'OPEN') continue;
+        for (const p of r.participants) {
+          voiceRoomByUid.set(p.uid, { roomId: r.id, roomTitle: r.title });
+        }
+        for (const s of r.seats) {
+          if (s.occupantUid) {
+            voiceRoomByUid.set(s.occupantUid, { roomId: r.id, roomTitle: r.title });
+          }
+        }
+      }
+
+      const gameRoomByUid = new Map<string, { roomId: string; title: string }>();
+      for (const gr of listAllGameRoomsForAdmin()) {
+        if (gr.status === 'FINISHED' || gr.status === 'CANCELLED') continue;
+        for (const p of gr.players || []) {
+          if (!p.isBot && p.uid) {
+            gameRoomByUid.set(p.uid, { roomId: gr.id, title: gr.title || gr.gameId });
+          }
+        }
+      }
+      for (const session of listLiveGameSessions()) {
+        for (const p of session.players) {
+          if (!p.isBot && p.uid && !gameRoomByUid.has(p.uid)) {
+            gameRoomByUid.set(p.uid, { roomId: session.id, title: session.gameType });
+          }
+        }
+      }
+
+      const onlineUsers = Object.values(store.users)
+        .filter(isRealHumanUserRecord)
+        .map((member) => {
+          const roomAct = voiceRoomByUid.get(member.uid);
+          const gameAct = gameRoomByUid.get(member.uid);
+          const wsActive = wsOnlineUids.has(member.uid);
+          const isLiveOnline = Boolean(member.isOnline || wsActive || roomAct || gameAct);
+          if (!isLiveOnline) return null;
+          const activityType = roomAct ? 'VOICE_ROOM' : gameAct ? 'GAMING' : 'ONLINE';
+          const activityLabel = roomAct
+            ? `In Voice Room · ${roomAct.roomTitle}`
+            : gameAct
+              ? `In Game · ${gameAct.title}`
+              : wsActive
+                ? 'Active Live Session'
+                : 'Recently Active';
+          return {
+            uid: member.uid,
+            rivoId: member.rivoId,
+            username: member.username,
+            email: member.email,
+            avatarUrl: member.avatarUrl || '',
+            vipLevel: getEffectiveVipLevel(member),
+            userLevel: member.userLevel || 1,
+            status: member.status,
+            wsActive,
+            activityType,
+            activityLabel,
+            lastMeaningfulActivityAt: member.lastMeaningfulActivityAt || member.updatedAt || member.createdAt,
+          };
+        })
+        .filter(Boolean) as Array<{
+        uid: string;
+        rivoId: string;
+        username: string;
+        email: string;
+        avatarUrl: string;
+        vipLevel: number;
+        userLevel: number;
+        status: string;
+        wsActive: boolean;
+        activityType: string;
+        activityLabel: string;
+        lastMeaningfulActivityAt: string;
+      }>;
+
+      res.json({
+        onlineUsers,
+        counts: {
+          totalLive: onlineUsers.length,
+          inVoiceRoom: onlineUsers.filter((u) => u.activityType === 'VOICE_ROOM').length,
+          inGame: onlineUsers.filter((u) => u.activityType === 'GAMING').length,
+          webSocketActive: onlineUsers.filter((u) => u.wsActive).length,
+        },
+      });
+    }
+  );
+
+  // Admin: Users (returns ALL real human accounts across ACTIVE, SUSPENDED, BANNED, excluding bots/synthetic test records)
   app.get(
     '/api/admin/users',
     requireAuth,
-    requireAdminRole(['SUPER_ADMIN', 'MODERATOR', 'FINANCE_ADMIN']),
-    (_req, res) => {
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'MODERATOR', 'FINANCE_ADMIN', 'SUPPORT_STAFF']),
+    (req, res) => {
       const store = getStore();
-      const list = Object.values(store.users).map((u) => ({
+      const realUsers = Object.values(store.users).filter(isRealHumanUserRecord);
+      const counts = {
+        total: realUsers.length,
+        active: 0,
+        suspended: 0,
+        banned: 0,
+      };
+      for (const u of realUsers) {
+        if (u.status === 'ACTIVE') counts.active += 1;
+        else if (u.status === 'SUSPENDED') counts.suspended += 1;
+        else if (u.status === 'BANNED') counts.banned += 1;
+      }
+
+      const q = String(req.query.q || '').trim().toLowerCase();
+      const filtered = q
+        ? realUsers.filter(
+            (u) =>
+              (u.username || '').toLowerCase().includes(q) ||
+              (u.rivoId || '').toLowerCase().includes(q) ||
+              (u.email || '').toLowerCase().includes(q)
+          )
+        : realUsers;
+
+      const sorted = filtered.sort(
+        (a, b) => Date.parse(b.createdAt || '') - Date.parse(a.createdAt || '')
+      );
+      const hasLimit = req.query.limit !== undefined;
+      const limit = hasLimit ? Math.max(1, Math.min(500, Number(req.query.limit) || 100)) : sorted.length;
+      const offset = Math.max(0, Number(req.query.offset) || 0);
+      const pageSlice = sorted.slice(offset, offset + limit);
+
+      const list = pageSlice.map((u) => ({
         ...u,
-        walletBalance: getWallet(u.uid).balance,
+        adminRole: getAdminRoleForUser(u.uid, u.email, Boolean(u.emailVerified)) ?? u.adminRole ?? null,
+        walletBalance: getWalletBalanceReadOnly(u.uid),
       }));
-      res.json({ users: list });
+
+      res.json({
+        users: list,
+        total: sorted.length,
+        offset,
+        limit,
+        hasMore: offset + pageSlice.length < sorted.length,
+        counts,
+      });
     }
   );
 
   app.patch(
     '/api/admin/users/:uid',
     requireAuth,
-    requireAdminRole(['SUPER_ADMIN', 'MODERATOR']),
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'MODERATOR']),
     async (req: AuthedRequest, res) => {
       const actor = req.authUser!;
       try {
@@ -10237,9 +11802,31 @@ export function createRivoApiApp(): express.Express {
           const store = getStore();
           const target = store.users[req.params.uid];
           if (!target) throw new Error('User not found.');
-          if (['ACTIVE', 'SUSPENDED', 'BANNED'].includes(req.body?.status)) {
-            target.status = req.body.status;
+          if (target.uid === actor.uid) {
+            throw new Error('You cannot modify your own account moderation status.');
           }
+          const targetRole = getAdminRoleForUser(
+            target.uid,
+            target.email,
+            Boolean(target.emailVerified)
+          );
+          if (
+            targetRole === 'SUPER_ADMIN' ||
+            target.email.toLowerCase() === BOOTSTRAPPED_SUPER_ADMIN_EMAIL.toLowerCase()
+          ) {
+            throw new Error('Super Admin accounts cannot be suspended or banned.');
+          }
+          if (req.adminRole === 'MODERATOR' && targetRole) {
+            throw new Error('Moderators cannot change moderation status of admin or staff accounts.');
+          }
+          const nextStatus = req.body?.status;
+          if (!['ACTIVE', 'SUSPENDED', 'BANNED'].includes(nextStatus)) {
+            throw new Error('Invalid status. Must be ACTIVE, SUSPENDED, or BANNED.');
+          }
+          if (req.adminRole === 'MODERATOR' && nextStatus === 'BANNED') {
+            throw new Error('Permanent BANNED status requires ADMIN or SUPER_ADMIN privileges. Moderators may SUSPEND or restore ACTIVE.');
+          }
+          target.status = nextStatus;
           target.updatedAt = new Date().toISOString();
           persistStore();
           appendAuditLog({
@@ -10255,42 +11842,161 @@ export function createRivoApiApp(): express.Express {
         });
         res.json({ user: updated });
       } catch (err: any) {
-        res.status(400).json({ error: err.message });
+        const msg = err.message || 'Could not update user status.';
+        res.status(/cannot|requires/i.test(msg) ? 403 : 400).json({ error: msg });
       }
     }
   );
 
-  // Admin: Manual Coin Adjustments (Deduct & Add) — strictly enforced for Admins & Super Admins
+  // Admin: Edit Real User Profile Details
+  app.patch(
+    '/api/admin/users/:uid/profile',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN']),
+    async (req: AuthedRequest, res) => {
+      const actor = req.authUser!;
+      try {
+        const updated = await withStoreLock(() => {
+          const store = getStore();
+          const target = store.users[req.params.uid];
+          if (!target || !isRealHumanUserRecord(target)) {
+            throw new Error('User not found.');
+          }
+          const changes: Record<string, unknown> = {};
+          if (typeof req.body?.username === 'string') {
+            const nextName = req.body.username.trim().slice(0, 32);
+            if (nextName.length < 2) {
+              throw new Error('Username must be at least 2 characters.');
+            }
+            target.username = nextName;
+            changes.username = nextName;
+          }
+          if (typeof req.body?.bio === 'string') {
+            const nextBio = req.body.bio.trim().slice(0, 160);
+            target.bio = nextBio;
+            target.signature = nextBio || target.signature;
+            changes.bio = nextBio;
+          }
+          if (typeof req.body?.gender === 'string') {
+            const nextGender = req.body.gender.trim().toUpperCase();
+            if (!['MALE', 'FEMALE', 'NON_BINARY', 'UNDISCLOSED'].includes(nextGender)) {
+              throw new Error('Invalid gender selection.');
+            }
+            target.gender = nextGender as any;
+            changes.gender = nextGender;
+          }
+          if (typeof req.body?.countryName === 'string' && req.body.countryName.trim()) {
+            const nextCountry = req.body.countryName.trim().slice(0, 48);
+            target.countryName = nextCountry;
+            changes.countryName = nextCountry;
+          }
+          if (Object.keys(changes).length === 0) {
+            throw new Error('Provide at least one profile field to update.');
+          }
+          target.updatedAt = new Date().toISOString();
+          syncUserBadgesAcrossRooms(target);
+          appendAuditLog({
+            actorUid: actor.uid,
+            actorEmail: actor.email,
+            actorRole: req.adminRole!,
+            action: 'ADMIN_USER_PROFILE_UPDATED',
+            targetType: 'USER',
+            targetId: target.uid,
+            details: changes,
+          });
+          persistStore();
+          return target;
+        });
+        broadcastGlobal({ type: 'profile:updated', uid: updated.uid, user: updated });
+        res.json({ user: updated });
+      } catch (err: any) {
+        res.status(400).json({ error: err?.message || 'Could not update user profile.' });
+      }
+    }
+  );
+
+  // Admin: Manual Coin Adjustments (Deduct & Add) — strictly enforced with negative balance guard & idempotency
   app.post(
     '/api/admin/coins/adjust',
     requireAuth,
-    requireAdminRole(['SUPER_ADMIN', 'FINANCE_ADMIN']),
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'FINANCE_ADMIN']),
     async (req: AuthedRequest, res) => {
       const actor = req.authUser!;
       try {
         const result = await withStoreLock(() => {
           const store = getStore();
           const targetUid = String(req.body?.targetUid || '').trim();
-          const delta = Math.round(Number(req.body?.amount || 0));
+          const rawInput = req.body?.amount ?? req.body?.delta;
+          const numericAmount =
+            typeof rawInput === 'number' || typeof rawInput === 'string'
+              ? Number(rawInput)
+              : NaN;
           const reason = String(req.body?.reason || '').trim().slice(0, 200);
+          const idempotencyKey =
+            typeof req.body?.idempotencyKey === 'string'
+              ? req.body.idempotencyKey.trim().slice(0, 96)
+              : '';
+
           if (!targetUid || !store.users[targetUid]) throw new Error('Target user not found.');
-          if (!Number.isFinite(delta) || delta === 0 || Math.abs(delta) > 10_000_000) {
-            throw new Error('Enter a valid non-zero coin adjustment.');
+          if (
+            !Number.isFinite(numericAmount) ||
+            !Number.isInteger(numericAmount) ||
+            numericAmount === 0 ||
+            Math.abs(numericAmount) > 10_000_000
+          ) {
+            throw new Error('Enter a valid non-zero integer coin adjustment.');
           }
+          const delta = numericAmount;
           if (reason.length < 3) {
             throw new Error('A reason (at least 3 characters) is required for coin adjustments.');
+          }
+
+          if (idempotencyKey) {
+            const cacheKey = `adm_coin:${idempotencyKey}`;
+            const existingRef = store.usedIdempotencyKeys[cacheKey];
+            if (existingRef) {
+              const existingTx =
+                store.walletTransactions.find((t) => t.id === existingRef.resultId) || null;
+              return {
+                idempotentReplay: true,
+                wallet: getWallet(targetUid),
+                transaction: existingTx,
+              };
+            }
           }
 
           const wallet = getWallet(targetUid);
           const before = Math.max(0, Math.floor(wallet.balance || 0));
           const after = before + delta;
+          const now = new Date().toISOString();
+
           if (after < 0) {
-            throw new Error(
-              `Deduction cannot take wallet below 0 coins (current balance: ${before.toLocaleString()}).`
-            );
+            const rejectedAudit = appendAuditLog({
+              actorUid: actor.uid,
+              actorEmail: actor.email,
+              actorRole: req.adminRole!,
+              action: 'MANUAL_COIN_DEDUCTION_REJECTED',
+              targetType: 'WALLET',
+              targetId: targetUid,
+              details: {
+                status: 'REJECTED',
+                failureReason: 'INSUFFICIENT_BALANCE',
+                adminId: actor.uid,
+                userId: targetUid,
+                attemptedAmount: delta,
+                before,
+                attemptedAfter: after,
+                reason,
+                time: now,
+              },
+            });
+            persistStore();
+            return {
+              rejectedError: `Deduction cannot take wallet below 0 coins (current balance: ${before.toLocaleString()}).`,
+              auditEntry: rejectedAudit,
+            };
           }
 
-          const now = new Date().toISOString();
           wallet.balance = after;
           if (delta > 0) wallet.totalRecharged += delta;
           wallet.updatedAt = now;
@@ -10302,7 +12008,7 @@ export function createRivoApiApp(): express.Express {
             amount: delta,
             balanceBefore: before,
             balanceAfter: after,
-            idempotencyKey: `adm_adj_${crypto.randomBytes(8).toString('hex')}`,
+            idempotencyKey: idempotencyKey || `adm_adj_${crypto.randomBytes(8).toString('hex')}`,
             referenceId: actor.uid,
             description:
               delta < 0
@@ -10311,6 +12017,12 @@ export function createRivoApiApp(): express.Express {
             createdAt: now,
           };
           store.walletTransactions.unshift(tx);
+          if (idempotencyKey) {
+            store.usedIdempotencyKeys[`adm_coin:${idempotencyKey}`] = {
+              resultId: tx.id,
+              createdAt: now,
+            };
+          }
 
           const ledgerEntry = appendCoinLedger({
             userId: targetUid,
@@ -10346,6 +12058,7 @@ export function createRivoApiApp(): express.Express {
             targetType: 'WALLET',
             targetId: targetUid,
             details: {
+              status: 'APPROVED',
               adminId: actor.uid,
               userId: targetUid,
               amount: delta,
@@ -10360,11 +12073,20 @@ export function createRivoApiApp(): express.Express {
           return { wallet, transaction: tx, ledgerEntry, officialMessage, auditEntry };
         });
 
-        sendToUser(result.wallet.uid, { type: 'wallet:updated', wallet: result.wallet });
-        sendToUser(result.wallet.uid, {
-          type: 'official:message',
-          message: result.officialMessage,
-        });
+        if ('rejectedError' in result && result.rejectedError) {
+          res.status(400).json({ error: result.rejectedError, auditEntry: result.auditEntry });
+          return;
+        }
+
+        if (!('idempotentReplay' in result && result.idempotentReplay)) {
+          sendToUser(result.wallet!.uid, { type: 'wallet:updated', wallet: result.wallet });
+          if ('officialMessage' in result && result.officialMessage) {
+            sendToUser(result.wallet!.uid, {
+              type: 'official:message',
+              message: result.officialMessage,
+            });
+          }
+        }
 
         res.json(result);
       } catch (err: any) {
@@ -10373,11 +12095,63 @@ export function createRivoApiApp(): express.Express {
     }
   );
 
+  // Admin: Coin Transaction Ledger (real DB history)
+  app.get(
+    '/api/admin/coins/ledger',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'FINANCE_ADMIN']),
+    (req: AuthedRequest, res) => {
+      const store = getStore();
+      const q = String(req.query.q || '').trim().toLowerCase();
+      const typeFilter = String(req.query.type || 'ALL').trim().toUpperCase();
+
+      const sourceRows =
+        Array.isArray(store.coinLedger) && store.coinLedger.length > 0
+          ? store.coinLedger
+          : (store.walletTransactions || []).map((tx) => ({
+              id: tx.id,
+              userId: tx.uid,
+              amount: tx.amount,
+              balanceAfter: tx.balanceAfter,
+              type: tx.type,
+              reference: tx.referenceId,
+              description: tx.description,
+              time: tx.createdAt,
+            }));
+
+      const entries = sourceRows
+        .map((entry) => {
+          const usr = store.users[entry.userId];
+          if (usr && !isRealHumanUserRecord(usr)) return null;
+          return {
+            ...entry,
+            username: usr?.username || entry.userId,
+            rivoId: usr?.rivoId || '',
+            email: usr?.email || '',
+          };
+        })
+        .filter((row): row is NonNullable<typeof row> => Boolean(row))
+        .filter((row) => {
+          if (typeFilter !== 'ALL' && String(row.type || '').toUpperCase() !== typeFilter) {
+            return false;
+          }
+          if (q) {
+            const hay = `${row.username} ${row.rivoId} ${row.userId} ${row.description} ${row.reference} ${row.type}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        })
+        .slice(0, 200);
+
+      res.json({ entries, totalCount: sourceRows.length });
+    }
+  );
+
   // Admin: Payment Verification & QR Methods
   app.get(
     '/api/admin/payments',
     requireAuth,
-    requireAdminRole(['SUPER_ADMIN', 'FINANCE_ADMIN']),
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'FINANCE_ADMIN']),
     (req, res) => {
       const store = getStore();
       const utr = String(req.query.utr || '').trim().toUpperCase();
@@ -10397,7 +12171,7 @@ export function createRivoApiApp(): express.Express {
   app.post(
     '/api/admin/payments/:id/review',
     requireAuth,
-    requireAdminRole(['SUPER_ADMIN', 'FINANCE_ADMIN']),
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'FINANCE_ADMIN']),
     async (req: AuthedRequest, res) => {
       const actor = req.authUser!;
       try {
@@ -10496,7 +12270,7 @@ export function createRivoApiApp(): express.Express {
   app.post(
     '/api/admin/payment-methods',
     requireAuth,
-    requireAdminRole(['SUPER_ADMIN', 'FINANCE_ADMIN']),
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'FINANCE_ADMIN']),
     async (req: AuthedRequest, res) => {
       const actor = req.authUser!;
       try {
@@ -10542,7 +12316,7 @@ export function createRivoApiApp(): express.Express {
   app.patch(
     '/api/admin/payment-methods/:id',
     requireAuth,
-    requireAdminRole(['SUPER_ADMIN', 'FINANCE_ADMIN']),
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'FINANCE_ADMIN']),
     async (req: AuthedRequest, res) => {
       const actor = req.authUser!;
       try {
@@ -10550,11 +12324,20 @@ export function createRivoApiApp(): express.Express {
           const store = getStore();
           const m = store.paymentMethods.find((pm) => pm.id === req.params.id);
           if (!m) throw new Error('Payment method not found.');
-          if (typeof req.body?.upiId === 'string' && req.body.upiId.includes('@')) {
-            m.upiId = req.body.upiId.trim();
+          if (typeof req.body?.name === 'string' && req.body.name.trim()) {
+            m.name = req.body.name.trim().slice(0, 64);
+          }
+          if (typeof req.body?.upiId === 'string' && req.body.upiId.trim()) {
+            if (!req.body.upiId.includes('@')) {
+              throw new Error('Provide a valid UPI ID (example: name@bank).');
+            }
+            m.upiId = req.body.upiId.trim().slice(0, 120);
           }
           if (typeof req.body?.payeeName === 'string' && req.body.payeeName.trim()) {
-            m.payeeName = req.body.payeeName.trim();
+            m.payeeName = req.body.payeeName.trim().slice(0, 120);
+          }
+          if (typeof req.body?.qrNote === 'string') {
+            m.qrNote = req.body.qrNote.trim().slice(0, 200);
           }
           if (typeof req.body?.isActive === 'boolean') {
             m.isActive = req.body.isActive;
@@ -10569,7 +12352,7 @@ export function createRivoApiApp(): express.Express {
             action: 'PAYMENT_METHOD_UPDATED',
             targetType: 'PAYMENT_METHOD',
             targetId: m.id,
-            details: { upiId: m.upiId, isActive: m.isActive },
+            details: { name: m.name, upiId: m.upiId, isActive: m.isActive },
           });
           return m;
         });
@@ -10580,11 +12363,42 @@ export function createRivoApiApp(): express.Express {
     }
   );
 
+  app.delete(
+    '/api/admin/payment-methods/:id',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'FINANCE_ADMIN']),
+    async (req: AuthedRequest, res) => {
+      const actor = req.authUser!;
+      try {
+        const deleted = await withStoreLock(() => {
+          const store = getStore();
+          const idx = store.paymentMethods.findIndex((pm) => pm.id === req.params.id);
+          if (idx === -1) throw new Error('Payment method not found.');
+          const [removed] = store.paymentMethods.splice(idx, 1);
+          persistStore();
+          appendAuditLog({
+            actorUid: actor.uid,
+            actorEmail: actor.email,
+            actorRole: req.adminRole!,
+            action: 'PAYMENT_METHOD_DELETED',
+            targetType: 'PAYMENT_METHOD',
+            targetId: removed.id,
+            details: { name: removed.name, upiId: removed.upiId },
+          });
+          return removed;
+        });
+        res.json({ deleted });
+      } catch (err: any) {
+        res.status(400).json({ error: err.message });
+      }
+    }
+  );
+
   // Admin: Gift Catalogue Management, Creation, Editing & User Submission Approvals
   app.get(
     '/api/admin/gifts',
     requireAuth,
-    requireAdminRole(['SUPER_ADMIN', 'GIFT_MANAGER']),
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'GIFT_MANAGER']),
     (_req, res) => {
       const store = getStore();
       const gifts = store.gifts
@@ -10615,7 +12429,7 @@ export function createRivoApiApp(): express.Express {
   app.post(
     '/api/admin/gifts',
     requireAuth,
-    requireAdminRole(['SUPER_ADMIN', 'GIFT_MANAGER']),
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'GIFT_MANAGER']),
     async (req: AuthedRequest, res) => {
       const actor = req.authUser!;
       let savedImageAssetId: string | null = null;
@@ -10790,7 +12604,7 @@ export function createRivoApiApp(): express.Express {
   app.post(
     '/api/admin/gifts/:id/review',
     requireAuth,
-    requireAdminRole(['SUPER_ADMIN', 'GIFT_MANAGER']),
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'GIFT_MANAGER']),
     async (req: AuthedRequest, res) => {
       const actor = req.authUser!;
       try {
@@ -10881,7 +12695,7 @@ export function createRivoApiApp(): express.Express {
   app.patch(
     '/api/admin/gifts/:id',
     requireAuth,
-    requireAdminRole(['SUPER_ADMIN', 'GIFT_MANAGER']),
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'GIFT_MANAGER']),
     async (req: AuthedRequest, res) => {
       const actor = req.authUser!;
       let newImageAssetId: string | null = null;
@@ -11103,7 +12917,7 @@ export function createRivoApiApp(): express.Express {
   app.get(
     '/api/admin/community-gifts',
     requireAuth,
-    requireAdminRole(['SUPER_ADMIN', 'GIFT_MANAGER', 'MODERATOR', 'FINANCE_ADMIN', 'EVENT_MANAGER']),
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'GIFT_MANAGER', 'MODERATOR', 'FINANCE_ADMIN', 'EVENT_MANAGER']),
     (_req: AuthedRequest, res) => {
       const store = getStore();
       const communityGifts = store.gifts
@@ -11161,7 +12975,7 @@ export function createRivoApiApp(): express.Express {
   app.post(
     '/api/admin/community-gifts/:id/review',
     requireAuth,
-    requireAdminRole(['SUPER_ADMIN', 'GIFT_MANAGER', 'MODERATOR', 'FINANCE_ADMIN', 'EVENT_MANAGER']),
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'GIFT_MANAGER', 'MODERATOR', 'FINANCE_ADMIN', 'EVENT_MANAGER']),
     async (req: AuthedRequest, res) => {
       try {
         const actor = req.authUser!;
@@ -11418,7 +13232,7 @@ export function createRivoApiApp(): express.Express {
   app.post(
     '/api/admin/gifts/transactions/:id/refund',
     requireAuth,
-    requireAdminRole(['SUPER_ADMIN', 'FINANCE_ADMIN']),
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'FINANCE_ADMIN']),
     async (req: AuthedRequest, res) => {
       const actor = req.authUser!;
       try {
@@ -11446,7 +13260,7 @@ export function createRivoApiApp(): express.Express {
   app.get(
     '/api/admin/vip/payments',
     requireAuth,
-    requireAdminRole(['SUPER_ADMIN', 'FINANCE_ADMIN']),
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'FINANCE_ADMIN']),
     (req: AuthedRequest, res) => {
       const store = getStore();
       const q = String(req.query.q || '').trim().toLowerCase();
@@ -11471,7 +13285,7 @@ export function createRivoApiApp(): express.Express {
   app.post(
     '/api/admin/vip/payments/:id/review',
     requireAuth,
-    requireAdminRole(['SUPER_ADMIN', 'FINANCE_ADMIN']),
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'FINANCE_ADMIN']),
     async (req: AuthedRequest, res) => {
       const actor = req.authUser!;
       try {
@@ -11539,7 +13353,7 @@ export function createRivoApiApp(): express.Express {
   app.get(
     '/api/admin/rooms',
     requireAuth,
-    requireAdminRole(['SUPER_ADMIN', 'MODERATOR']),
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'MODERATOR']),
     (_req, res) => {
       const store = getStore();
       res.json({
@@ -11651,7 +13465,7 @@ export function createRivoApiApp(): express.Express {
   app.post(
     '/api/admin/rooms/:id/close',
     requireAuth,
-    requireAdminRole(['SUPER_ADMIN', 'MODERATOR']),
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'MODERATOR']),
     async (req: AuthedRequest, res) => {
       const actor = req.authUser!;
       const room = await withStoreLock(() => {
@@ -11685,7 +13499,7 @@ export function createRivoApiApp(): express.Express {
   app.post(
     '/api/admin/events',
     requireAuth,
-    requireAdminRole(['SUPER_ADMIN', 'EVENT_MANAGER']),
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'EVENT_MANAGER']),
     async (req: AuthedRequest, res) => {
       const actor = req.authUser!;
       const event = await withStoreLock(() => {
@@ -11723,7 +13537,7 @@ export function createRivoApiApp(): express.Express {
   app.post(
     '/api/admin/notifications/broadcast',
     requireAuth,
-    requireAdminRole(['SUPER_ADMIN', 'EVENT_MANAGER']),
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'EVENT_MANAGER']),
     async (req: AuthedRequest, res) => {
       const actor = req.authUser!;
       const notif = await withStoreLock(() => {
@@ -11758,7 +13572,7 @@ export function createRivoApiApp(): express.Express {
   app.get(
     '/api/admin/reports',
     requireAuth,
-    requireAdminRole(['SUPER_ADMIN', 'MODERATOR']),
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'MODERATOR', 'SUPPORT_STAFF']),
     (_req, res) => {
       res.json({ reports: getStore().reports });
     }
@@ -11767,7 +13581,7 @@ export function createRivoApiApp(): express.Express {
   app.patch(
     '/api/admin/reports/:id',
     requireAuth,
-    requireAdminRole(['SUPER_ADMIN', 'MODERATOR']),
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'MODERATOR']),
     async (req: AuthedRequest, res) => {
       const actor = req.authUser!;
       const updated = await withStoreLock(() => {
@@ -11802,7 +13616,7 @@ export function createRivoApiApp(): express.Express {
   app.get(
     '/api/admin/orders',
     requireAuth,
-    requireAdminRole(['SUPER_ADMIN', 'FINANCE_ADMIN']),
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'FINANCE_ADMIN']),
     (req: AuthedRequest, res) => {
       const store = getStore();
       if (expireStaleUnifiedOrdersForUser()) {
@@ -11848,7 +13662,7 @@ export function createRivoApiApp(): express.Express {
   app.post(
     '/api/admin/orders/:orderId/approve',
     requireAuth,
-    requireAdminRole(['SUPER_ADMIN', 'FINANCE_ADMIN']),
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'FINANCE_ADMIN']),
     async (req: AuthedRequest, res) => {
       const actor = req.authUser!;
       const orderId = String(req.params.orderId || '').trim();
@@ -12087,7 +13901,7 @@ export function createRivoApiApp(): express.Express {
   app.post(
     '/api/admin/orders/:orderId/reject',
     requireAuth,
-    requireAdminRole(['SUPER_ADMIN', 'FINANCE_ADMIN']),
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'FINANCE_ADMIN']),
     async (req: AuthedRequest, res) => {
       const actor = req.authUser!;
       const orderId = String(req.params.orderId || '').trim();
@@ -12157,7 +13971,7 @@ export function createRivoApiApp(): express.Express {
   app.get(
     '/api/admin/users/lookup',
     requireAuth,
-    requireAdminRole(['SUPER_ADMIN', 'FINANCE_ADMIN', 'MODERATOR']),
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'FINANCE_ADMIN', 'MODERATOR', 'SUPPORT_STAFF']),
     (req: AuthedRequest, res) => {
       const store = getStore();
       const q = String(req.query.q || '').trim().toLowerCase();
@@ -12165,27 +13979,74 @@ export function createRivoApiApp(): express.Express {
         res.status(400).json({ error: 'Provide a RIVO ID, UID, username, or email to look up.' });
         return;
       }
-      const matched = Object.values(store.users).find(
+      const allUsers = Object.values(store.users).filter(isRealHumanUserRecord);
+      const exactMatches = allUsers.filter(
         (user) =>
           user.uid.toLowerCase() === q ||
           user.rivoId.toLowerCase() === q ||
-          user.email.toLowerCase() === q ||
-          user.username.toLowerCase().includes(q)
+          user.email.toLowerCase() === q
       );
-      if (!matched) {
-        res.status(404).json({ error: 'No user matched your search query.' });
+      const partialMatches = allUsers.filter(
+        (user) =>
+          !exactMatches.includes(user) &&
+          (user.uid.toLowerCase().includes(q) ||
+            user.rivoId.toLowerCase().includes(q) ||
+            user.email.toLowerCase().includes(q) ||
+            user.username.toLowerCase().includes(q))
+      );
+      const matches = [...exactMatches, ...partialMatches].slice(0, 10);
+      if (matches.length === 0) {
+        res.status(404).json({ error: 'No user matched your search query.', results: [] });
         return;
       }
-      const role = getAdminRoleForUser(matched.uid, matched.email, matched.emailVerified);
-      const simpleRole =
-        role === 'SUPER_ADMIN' ? 'superAdmin' : role ? 'admin' : 'user';
+      const wsLiveUids = new Set<string>();
+      for (const client of wsClients) {
+        if (client.uid && client.ws.readyState === WebSocket.OPEN) {
+          wsLiveUids.add(client.uid);
+        }
+      }
+      const results = matches.map((m) => {
+        const mRole = getAdminRoleForUser(m.uid, m.email, m.emailVerified);
+        const mSimpleRole =
+          mRole === 'SUPER_ADMIN' ? 'superAdmin' : mRole ? 'admin' : 'user';
+        const mOrders = (store.unifiedOrders || []).filter((o) => o.uid === m.uid).slice(0, 40);
+        const mLedger = (store.coinLedger || []).filter((l) => l.userId === m.uid).slice(0, 60);
+        const followList = store.userFollows?.[m.uid];
+        const followersCount = Object.values(store.userFollows || {}).filter(
+          (list) => Array.isArray(list) && list.includes(m.uid)
+        ).length;
+        const bffBondsCount = Object.values(store.bffBonds || {}).filter(
+          (b) => b.uidA === m.uid || b.uidB === m.uid
+        ).length;
+        const roomsOwnedCount = Object.values(store.rooms).filter((r) => r.ownerUid === m.uid).length;
+        const isLiveOnline = Boolean(m.isOnline || wsLiveUids.has(m.uid));
+        return {
+          user: m,
+          wallet: getWallet(m.uid),
+          role: mRole,
+          simpleRole: mSimpleRole,
+          orders: mOrders,
+          ledger: mLedger,
+          coinLedger: mLedger,
+          stats: {
+            followersCount,
+            followingCount: Array.isArray(followList) ? followList.length : 0,
+            bffBondsCount,
+            roomsOwnedCount,
+            isLiveOnline,
+          },
+        };
+      });
+      const primary = results[0];
       res.json({
-        user: matched,
-        wallet: getWallet(matched.uid),
-        role,
-        simpleRole,
-        orders: (store.unifiedOrders || []).filter((o) => o.uid === matched.uid).slice(0, 40),
-        coinLedger: (store.coinLedger || []).filter((l) => l.userId === matched.uid).slice(0, 60),
+        user: primary.user,
+        wallet: primary.wallet,
+        role: primary.role,
+        simpleRole: primary.simpleRole,
+        orders: primary.orders,
+        coinLedger: primary.coinLedger,
+        ledger: primary.ledger,
+        results,
       });
     }
   );
@@ -12218,22 +14079,42 @@ export function createRivoApiApp(): express.Express {
           const store = getStore();
           const targetUid = String(req.body?.targetUid || '').trim();
           const rawRole = String(req.body?.role || '').trim();
-          if (!store.users[targetUid]) throw new Error('User not found.');
+          const targetUser = store.users[targetUid];
+          if (!targetUser) throw new Error('User not found.');
 
-          // Support both simple roles ('user' | 'admin' | 'superAdmin') and fine-grained AdminRole
+          // Support both simple roles ('user' | 'admin' | 'superAdmin' | 'support') and fine-grained AdminRole
           let mappedRole: AdminRole | 'NONE' | null = null;
           if (rawRole === 'NONE' || rawRole === 'user') mappedRole = 'NONE';
-          else if (rawRole === 'admin') mappedRole = 'FINANCE_ADMIN';
+          else if (rawRole === 'admin') mappedRole = 'ADMIN';
+          else if (rawRole === 'support' || rawRole === 'SUPPORT') mappedRole = 'SUPPORT_STAFF';
           else if (rawRole === 'superAdmin') mappedRole = 'SUPER_ADMIN';
           else if (
-            ['SUPER_ADMIN', 'FINANCE_ADMIN', 'MODERATOR', 'GIFT_MANAGER', 'EVENT_MANAGER'].includes(
-              rawRole
-            )
+            [
+              'SUPER_ADMIN',
+              'ADMIN',
+              'FINANCE_ADMIN',
+              'MODERATOR',
+              'SUPPORT_STAFF',
+              'GIFT_MANAGER',
+              'EVENT_MANAGER',
+            ].includes(rawRole)
           ) {
             mappedRole = rawRole as AdminRole;
           }
           if (!mappedRole) {
-            throw new Error('Invalid role. Allowed values: user, admin, superAdmin.');
+            throw new Error(
+              'Invalid role. Allowed values: SUPER_ADMIN, ADMIN, MODERATOR, SUPPORT_STAFF, FINANCE_ADMIN, GIFT_MANAGER, EVENT_MANAGER, user.'
+            );
+          }
+
+          if (
+            targetUser.email.toLowerCase() === BOOTSTRAPPED_SUPER_ADMIN_EMAIL.toLowerCase() &&
+            mappedRole !== 'SUPER_ADMIN'
+          ) {
+            throw new Error('Cannot demote the primary bootstrapped Super Admin account.');
+          }
+          if (targetUid === actor.uid && mappedRole !== 'SUPER_ADMIN') {
+            throw new Error('You cannot remove your own Super Admin role.');
           }
 
           if (mappedRole === 'NONE') {
@@ -12274,9 +14155,681 @@ export function createRivoApiApp(): express.Express {
   app.get(
     '/api/admin/audit-logs',
     requireAuth,
-    requireAdminRole(['SUPER_ADMIN', 'FINANCE_ADMIN', 'MODERATOR']),
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'FINANCE_ADMIN', 'MODERATOR']),
     (_req, res) => {
       res.json({ auditLogs: getStore().auditLogs.slice(0, 200) });
+    }
+  );
+
+  // Admin: Notification Broadcast History
+  app.get(
+    '/api/admin/notifications',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'EVENT_MANAGER']),
+    (_req, res) => {
+      const store = getStore();
+      const broadcasts = (store.systemNotifications || [])
+        .filter((n) => n.targetUid === 'ALL')
+        .slice(0, 60);
+      res.json({ notifications: broadcasts });
+    }
+  );
+
+  // Admin: Charm Points Adjustment (strict >= 0 guard, recomputes Charm Level & Tier, audit logged)
+  app.post(
+    '/api/admin/charm/adjust',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'MODERATOR']),
+    async (req: AuthedRequest, res) => {
+      const actor = req.authUser!;
+      try {
+        const outcome = await withStoreLock(() => {
+          const store = getStore();
+          const targetUid = String(req.body?.targetUid || '').trim();
+          const amount = Math.round(Number(req.body?.amount));
+          const reason = String(req.body?.reason || '').trim().slice(0, 200);
+          if (!targetUid || !Number.isFinite(amount) || amount === 0) {
+            throw new Error('Provide a valid user and non-zero charm adjustment.');
+          }
+          if (reason.length < 3) {
+            throw new Error('Provide a reason (minimum 3 characters).');
+          }
+          const user = store.users[targetUid];
+          if (!user) throw new Error('Target user not found.');
+          const prevPoints = Math.max(0, Number(user.charmPoints) || 0);
+          const nextPoints = prevPoints + amount;
+          if (nextPoints < 0) {
+            throw new Error(
+              `Cannot deduct ${Math.abs(amount).toLocaleString()} charm points: balance would drop below 0 (current: ${prevPoints.toLocaleString()}).`
+            );
+          }
+          const prevComputed = computeCharmTier(prevPoints);
+          const computed = computeCharmTier(nextPoints);
+          user.charmPoints = nextPoints;
+          user.charmLevel = computed.charmLevel;
+          user.charmTier = computed.charmTier;
+          user.updatedAt = new Date().toISOString();
+
+          store.charmHistory.unshift({
+            id: `charm_adm_${crypto.randomBytes(5).toString('hex')}`,
+            uid: user.uid,
+            source: 'ADMIN_ADJUSTMENT',
+            referenceId: reason.slice(0, 80),
+            deltaCharmPoints: amount,
+            charmPointsBefore: prevPoints,
+            charmPointsAfter: nextPoints,
+            charmTierBefore: prevComputed.charmTier,
+            charmTierAfter: computed.charmTier,
+            charmLevelBefore: prevComputed.charmLevel,
+            charmLevelAfter: computed.charmLevel,
+            createdAt: new Date().toISOString(),
+          });
+
+          appendAuditLog({
+            actorUid: actor.uid,
+            actorEmail: actor.email,
+            actorRole: req.adminRole!,
+            action: 'ADMIN_CHARM_ADJUSTED',
+            targetType: 'USER',
+            targetId: user.uid,
+            details: {
+              delta: amount,
+              previousPoints: prevPoints,
+              newPoints: nextPoints,
+              newLevel: computed.charmLevel,
+              reason,
+            },
+          });
+          pushSystemLog({
+            level: 'INFO',
+            category: 'ADMIN',
+            message: `Charm adjusted by ${amount > 0 ? `+${amount}` : amount} for ${user.username}`,
+            detail: reason,
+          });
+          persistStore();
+          return {
+            user: {
+              uid: user.uid,
+              rivoId: user.rivoId,
+              username: user.username,
+              charmPoints: user.charmPoints,
+              charmLevel: user.charmLevel,
+              charmTier: user.charmTier,
+            },
+          };
+        });
+
+        broadcastGlobal({
+          type: 'profile:gift_updated',
+          receiverUid: outcome.user.uid,
+          senderUid: actor.uid,
+          giftName: 'Admin Charm Adjustment',
+          quantity: 1,
+          charmAwarded: 0,
+          receiverCharmReceived: outcome.user.charmPoints,
+          receiverCharmLevel: outcome.user.charmLevel,
+          receiverCharmTier: outcome.user.charmTier,
+        });
+
+        res.json(outcome);
+      } catch (err: any) {
+        res.status(400).json({ error: err?.message || 'Unable to adjust charm points.' });
+      }
+    }
+  );
+
+  // Admin: Recompute Charm Tiers, VIP Tiers & Live Rankings from DB
+  app.post(
+    '/api/admin/rankings/recompute',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN']),
+    async (req: AuthedRequest, res) => {
+      const actor = req.authUser!;
+      try {
+        const summary = await withStoreLock(() => {
+          const store = getStore();
+          let usersSynced = 0;
+          for (const usr of Object.values(store.users)) {
+            if (!isRealHumanUserRecord(usr)) continue;
+            usr.charmPoints = Math.max(0, Math.floor(usr.charmReceived ?? usr.charmPoints ?? 0));
+            usr.charmReceived = usr.charmPoints;
+            const c = computeCharmTier(usr.charmPoints);
+            usr.charmLevel = c.charmLevel;
+            usr.charmTier = c.charmTier;
+            usr.vipPoints = Math.max(0, Math.floor(usr.vipPoints || 0));
+            usr.vipLevel = computeVipLevelFromPoints(usr.vipPoints);
+            syncUserVipSubscriptionStatus(usr);
+            syncUserBadgesAcrossRooms(usr);
+            usersSynced += 1;
+          }
+          const charmEntries = computePeriodRankings('CHARM', 'ALL_TIME').length;
+          const vipEntries = computePeriodRankings('VIP', 'ALL_TIME').length;
+          const bffEntries = computePeriodRankings('BFF', 'ALL_TIME').length;
+          const familyEntries = computePeriodRankings('FAMILY', 'ALL_TIME').length;
+          const roomEntries = computePeriodRankings('ROOM', 'ALL_TIME').length;
+          appendAuditLog({
+            actorUid: actor.uid,
+            actorEmail: actor.email,
+            actorRole: req.adminRole!,
+            action: 'ADMIN_RANKINGS_RECOMPUTED',
+            targetType: 'SYSTEM',
+            targetId: 'rankings',
+            details: { usersSynced, charmEntries, vipEntries, bffEntries, familyEntries, roomEntries },
+          });
+          persistStore();
+          return { usersSynced, charmEntries, vipEntries, bffEntries, familyEntries, roomEntries };
+        });
+        res.json({ ok: true, ...summary });
+      } catch (err: any) {
+        res.status(400).json({ error: err?.message || 'Unable to recompute rankings.' });
+      }
+    }
+  );
+
+  // Admin: Family Management (list, moderate/edit/suspend, dissolve)
+  app.get(
+    '/api/admin/families',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'MODERATOR']),
+    (req: AuthedRequest, res) => {
+      const store = getStore();
+      const q = String(req.query.q || '').trim().toLowerCase();
+      const nowMs = Date.now();
+      const families = (store.families || [])
+        .map((raw) => {
+          const f = ensureFamilyNormalized(raw, nowMs);
+          return {
+            id: f.id,
+            numericId: f.numericId || f.id.slice(-6),
+            name: f.name,
+            level: f.level || 1,
+            ownerUid: f.ownerUid || f.founderId,
+            ownerName: f.ownerName || f.founderName,
+            memberCount: f.memberIds.length,
+            countryTag: f.countryTag || 'GLOBAL',
+            joinMode: f.joinMode || 'APPROVAL',
+            slogan: f.slogan || f.description || '',
+            weeklyActiveness: f.weeklyActiveness || 0,
+            cumulativeActiveness: f.cumulativeActiveness || 0,
+            treasuryBalanceCoins: f.treasuryBalanceCoins || 0,
+            reportsCount: (f.reports || []).length,
+            adminSuspended: Boolean(f.adminSuspended),
+            adminSuspensionReason: f.adminSuspensionReason || null,
+            createdAt: f.createdAt,
+          };
+        })
+        .filter(
+          (f) =>
+            !q ||
+            f.name.toLowerCase().includes(q) ||
+            String(f.numericId || '').toLowerCase().includes(q) ||
+            String(f.ownerName || '').toLowerCase().includes(q) ||
+            String(f.ownerUid || '').toLowerCase().includes(q)
+        )
+        .sort((a, b) => b.cumulativeActiveness - a.cumulativeActiveness);
+      res.json({ families });
+    }
+  );
+
+  app.patch(
+    '/api/admin/families/:id',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'MODERATOR']),
+    async (req: AuthedRequest, res) => {
+      const actor = req.authUser!;
+      try {
+        const updated = await withStoreLock(() => {
+          const store = getStore();
+          const famRaw = (store.families || []).find((f) => f.id === req.params.id);
+          if (!famRaw) throw new Error('Family not found.');
+          const fam = ensureFamilyNormalized(famRaw, Date.now());
+          if (typeof req.body?.adminSuspended === 'boolean') {
+            fam.adminSuspended = req.body.adminSuspended;
+            fam.adminSuspensionReason = fam.adminSuspended
+              ? String(req.body?.adminSuspensionReason || 'Suspended by RIVO moderation').trim().slice(0, 180)
+              : null;
+          }
+          if (typeof req.body?.slogan === 'string' && req.body.slogan.trim()) {
+            fam.slogan = req.body.slogan.trim().slice(0, 140);
+          }
+          if (
+            typeof req.body?.joinMode === 'string' &&
+            ['OPEN', 'APPROVAL', 'CHARM'].includes(req.body.joinMode)
+          ) {
+            fam.joinMode = req.body.joinMode;
+          }
+          if (
+            typeof req.body?.activenessDelta === 'number' &&
+            Number.isFinite(req.body.activenessDelta) &&
+            req.body.activenessDelta !== 0
+          ) {
+            const delta = Math.round(req.body.activenessDelta);
+            fam.cumulativeActiveness = Math.max(0, (fam.cumulativeActiveness || 0) + delta);
+            ensureFamilyNormalized(fam, Date.now());
+          }
+          fam.updatedAt = new Date().toISOString();
+          appendAuditLog({
+            actorUid: actor.uid,
+            actorEmail: actor.email,
+            actorRole: req.adminRole!,
+            action: 'ADMIN_FAMILY_UPDATED',
+            targetType: 'USER',
+            targetId: fam.id,
+            details: {
+              name: fam.name,
+              adminSuspended: Boolean(fam.adminSuspended),
+              reason: fam.adminSuspensionReason || undefined,
+            },
+          });
+          persistStore();
+          return {
+            id: fam.id,
+            name: fam.name,
+            level: fam.level,
+            adminSuspended: Boolean(fam.adminSuspended),
+            adminSuspensionReason: fam.adminSuspensionReason || null,
+            slogan: fam.slogan,
+            joinMode: fam.joinMode,
+            cumulativeActiveness: fam.cumulativeActiveness,
+          };
+        });
+        res.json({ family: updated });
+      } catch (err: any) {
+        res.status(400).json({ error: err?.message || 'Unable to update family.' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/admin/families/:id/dissolve',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN']),
+    async (req: AuthedRequest, res) => {
+      const actor = req.authUser!;
+      try {
+        const result = await withStoreLock(() => {
+          const store = getStore();
+          const idx = (store.families || []).findIndex((f) => f.id === req.params.id);
+          if (idx === -1) throw new Error('Family not found.');
+          const fam = ensureFamilyNormalized(store.families[idx], Date.now());
+          const memberUids = [...fam.memberIds];
+          const famName = fam.name;
+          const famId = fam.id;
+          const reason = String(req.body?.reason || 'Dissolved by platform administration').trim().slice(0, 180);
+
+          store.families.splice(idx, 1);
+
+          for (const uid of memberUids) {
+            sendOfficialMessage({
+              userId: uid,
+              title: 'Family Dissolved',
+              body: `${famName} was dissolved by RIVO administration. Reason: ${reason}`,
+              category: 'SYSTEM',
+              referenceId: famId,
+            });
+          }
+
+          appendAuditLog({
+            actorUid: actor.uid,
+            actorEmail: actor.email,
+            actorRole: req.adminRole!,
+            action: 'ADMIN_FAMILY_DISSOLVED',
+            targetType: 'USER',
+            targetId: famId,
+            details: { familyName: famName, memberCount: memberUids.length, reason },
+          });
+          pushSystemLog({
+            level: 'WARN',
+            category: 'ADMIN',
+            message: `Family "${famName}" dissolved by admin`,
+            detail: reason,
+          });
+          persistStore();
+          return { dissolvedId: famId, familyName: famName, affectedMembers: memberUids.length };
+        });
+        res.json(result);
+      } catch (err: any) {
+        res.status(400).json({ error: err?.message || 'Unable to dissolve family.' });
+      }
+    }
+  );
+
+  // Admin: BFF Bonds Management (inspect & dissolve BFF bonds between real users)
+  app.get(
+    '/api/admin/bff',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'MODERATOR']),
+    (req: AuthedRequest, res) => {
+      const store = getStore();
+      const q = String(req.query.q || '').trim().toLowerCase();
+      const bonds = Object.values(store.bffBonds || {})
+        .map((bond) => {
+          const u1 = store.users[bond.uidA];
+          const u2 = store.users[bond.uidB];
+          if (!isRealHumanUserRecord(u1) || !isRealHumanUserRecord(u2)) return null;
+          return {
+            pairKey: bond.pairKey,
+            uid1: u1.uid,
+            username1: u1.username,
+            rivoId1: u1.rivoId,
+            uid2: u2.uid,
+            username2: u2.username,
+            rivoId2: u2.rivoId,
+            tagId: bond.tagId,
+            tagLabel: bond.tagLabel,
+            level: bond.level,
+            bondPoints: bond.bondPoints,
+            giftCoinsTotal: bond.giftCoinsTotal,
+            guardSecondsTotal: bond.guardAccumulatedSec || 0,
+            createdAt: bond.createdAt,
+            updatedAt: bond.updatedAt,
+          };
+        })
+        .filter((row): row is NonNullable<typeof row> => Boolean(row))
+        .filter((row) => {
+          if (!q) return true;
+          const hay = `${row.username1} ${row.rivoId1} ${row.username2} ${row.rivoId2} ${row.tagLabel}`.toLowerCase();
+          return hay.includes(q);
+        })
+        .sort((a, b) => b.level - a.level || b.bondPoints - a.bondPoints);
+
+      res.json({ bonds });
+    }
+  );
+
+  app.post(
+    '/api/admin/bff/break',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN']),
+    async (req: AuthedRequest, res) => {
+      const actor = req.authUser!;
+      try {
+        const result = await withStoreLock(() => {
+          const store = getStore();
+          const uid1 = String(req.body?.uid1 || '').trim();
+          const uid2 = String(req.body?.uid2 || '').trim();
+          const reason = String(req.body?.reason || 'Dissolved by platform moderation').trim().slice(0, 180);
+          const u1 = store.users[uid1];
+          const u2 = store.users[uid2];
+          if (!u1 || !u2 || !isRealHumanUserRecord(u1) || !isRealHumanUserRecord(u2)) {
+            throw new Error('BFF bond partners not found.');
+          }
+          const nowIso = new Date().toISOString();
+          if (Array.isArray(u1.savedRelationshipTags)) {
+            u1.savedRelationshipTags = u1.savedRelationshipTags.filter((t) => t.partnerUid !== u2.uid);
+            u1.updatedAt = nowIso;
+          }
+          if (Array.isArray(u2.savedRelationshipTags)) {
+            u2.savedRelationshipTags = u2.savedRelationshipTags.filter((t) => t.partnerUid !== u1.uid);
+            u2.updatedAt = nowIso;
+          }
+          removeBffBondRecord(store, u1.uid, u2.uid);
+          if (Array.isArray(store.bffBreakRequests)) {
+            for (const reqItem of store.bffBreakRequests) {
+              if (
+                reqItem.status === 'PENDING' &&
+                ((reqItem.requesterUid === u1.uid && reqItem.partnerUid === u2.uid) ||
+                  (reqItem.requesterUid === u2.uid && reqItem.partnerUid === u1.uid))
+              ) {
+                reqItem.status = 'CANCELLED';
+                reqItem.respondedAt = nowIso;
+              }
+            }
+          }
+          for (const targetUid of [u1.uid, u2.uid]) {
+            const partnerName = targetUid === u1.uid ? u2.username : u1.username;
+            sendOfficialMessage({
+              userId: targetUid,
+              title: 'BFF Relationship Dissolved',
+              body: `Your BFF relationship with ${partnerName} was dissolved by RIVO administration. Reason: ${reason}`,
+              category: 'SYSTEM',
+              referenceId: `${u1.uid}_${u2.uid}`,
+            });
+          }
+          appendAuditLog({
+            actorUid: actor.uid,
+            actorEmail: actor.email,
+            actorRole: req.adminRole!,
+            action: 'ADMIN_BFF_BOND_DISSOLVED',
+            targetType: 'USER',
+            targetId: `${u1.uid}__${u2.uid}`,
+            details: { uid1: u1.uid, username1: u1.username, uid2: u2.uid, username2: u2.username, reason },
+          });
+          persistStore();
+          return { ok: true, uid1: u1.uid, uid2: u2.uid };
+        });
+        sendToUser(result.uid1, { type: 'bff:updated', targetUid: result.uid1 });
+        sendToUser(result.uid2, { type: 'bff:updated', targetUid: result.uid2 });
+        res.json(result);
+      } catch (err: any) {
+        res.status(400).json({ error: err?.message || 'Unable to dissolve BFF bond.' });
+      }
+    }
+  );
+
+  // Admin: App Settings & Feature Controls
+  app.get(
+    '/api/admin/settings',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN']),
+    (_req, res) => {
+      res.json({ settings: getNormalizedAppSettings() });
+    }
+  );
+
+  app.patch(
+    '/api/admin/settings',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN']),
+    async (req: AuthedRequest, res) => {
+      const actor = req.authUser!;
+      try {
+        const updated = await withStoreLock(() => {
+          const store = getStore();
+          const current = getNormalizedAppSettings();
+          const nextWelcomeDays =
+            typeof req.body?.welcomeBackInactivityDays === 'number' &&
+            Number.isFinite(req.body.welcomeBackInactivityDays)
+              ? Math.max(1, Math.min(90, Math.round(req.body.welcomeBackInactivityDays)))
+              : current.welcomeBackInactivityDays;
+          const nextMaint =
+            typeof req.body?.maintenanceMode === 'boolean'
+              ? req.body.maintenanceMode
+              : current.maintenanceMode;
+          const nextMaintMsg =
+            typeof req.body?.maintenanceMessage === 'string'
+              ? req.body.maintenanceMessage.trim().slice(0, 240)
+              : current.maintenanceMessage;
+          const incomingFlags =
+            req.body?.featureFlags && typeof req.body.featureFlags === 'object'
+              ? req.body.featureFlags
+              : {};
+          const nextFlags = { ...current.featureFlags };
+          for (const key of Object.keys(DEFAULT_APP_FEATURE_FLAGS) as (keyof typeof DEFAULT_APP_FEATURE_FLAGS)[]) {
+            if (typeof incomingFlags[key] === 'boolean') {
+              nextFlags[key] = incomingFlags[key];
+            }
+          }
+          store.appConfig = {
+            welcomeBackInactivityDays: nextWelcomeDays,
+            maintenanceMode: nextMaint,
+            maintenanceMessage: nextMaintMsg,
+            featureFlags: nextFlags,
+          };
+          appendAuditLog({
+            actorUid: actor.uid,
+            actorEmail: actor.email,
+            actorRole: req.adminRole!,
+            action: 'APP_SETTINGS_UPDATED',
+            targetType: 'SYSTEM',
+            targetId: 'appConfig',
+            details: store.appConfig,
+          });
+          pushSystemLog({
+            level: nextMaint ? 'WARN' : 'INFO',
+            category: 'ADMIN',
+            message: `Platform settings updated (maintenance=${nextMaint})`,
+          });
+          persistStore();
+          cachedAppSettingsPayload = null;
+          return getNormalizedAppSettings();
+        });
+        broadcastGlobal({ type: 'app:settings_updated', settings: updated });
+        res.json({ settings: updated });
+      } catch (err: any) {
+        res.status(400).json({ error: err?.message || 'Unable to update app settings.' });
+      }
+    }
+  );
+
+  // Admin: Database Backup Export, Snapshot Creation & System Logs
+  const getBackupSummaryAndList = () => {
+    const store = getStore();
+    const backupsDir = getWritableDataDir('backups');
+    let snapshots: { fileName: string; sizeBytes: number; createdAt: string }[] = [];
+    try {
+      if (fs.existsSync(backupsDir)) {
+        snapshots = fs
+          .readdirSync(backupsDir)
+          .filter((f) => f.endsWith('.json'))
+          .map((fileName) => {
+            const st = fs.statSync(path.join(backupsDir, fileName));
+            return {
+              fileName,
+              sizeBytes: st.size,
+              createdAt: st.mtime.toISOString(),
+            };
+          })
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+          .slice(0, 25);
+      }
+    } catch {
+      snapshots = [];
+    }
+    return {
+      summary: {
+        usersCount: Object.keys(store.users || {}).length,
+        roomsCount: Object.keys(store.rooms || {}).length,
+        familiesCount: (store.families || []).length,
+        ordersCount: (store.unifiedOrders || []).length,
+        giftTransactionsCount: (store.giftTransactions || []).length,
+        marriagesCount: Object.keys(store.marriages || {}).length,
+        auditLogsCount: (store.auditLogs || []).length,
+        generatedAt: new Date().toISOString(),
+      },
+      snapshots,
+    };
+  };
+
+  app.get(
+    '/api/admin/backup',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN']),
+    (req: AuthedRequest, res) => {
+      const actor = req.authUser!;
+      if (req.query.download === '1') {
+        const store = getStore();
+        // Exclude raw base64 media blobs from lightweight admin JSON download unless requested,
+        // or keep full store except ephemeral secrets (none stored in PersistedStore).
+        const exported = {
+          exportedAt: new Date().toISOString(),
+          exportedBy: actor.email,
+          service: 'RIVO',
+          store,
+        };
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+        appendAuditLog({
+          actorUid: actor.uid,
+          actorEmail: actor.email,
+          actorRole: req.adminRole!,
+          action: 'DATABASE_BACKUP_EXPORTED',
+          targetType: 'SYSTEM',
+          targetId: stamp,
+          details: { users: Object.keys(store.users || {}).length },
+        });
+        pushSystemLog({
+          level: 'INFO',
+          category: 'ADMIN',
+          message: `Database JSON backup exported by ${actor.email}`,
+        });
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Content-Disposition', `attachment; filename="rivo-backup-${stamp}.json"`);
+        res.send(JSON.stringify(exported, null, 2));
+        return;
+      }
+      res.json(getBackupSummaryAndList());
+    }
+  );
+
+  app.post(
+    '/api/admin/backup/snapshot',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN']),
+    async (req: AuthedRequest, res) => {
+      const actor = req.authUser!;
+      try {
+        const result = await withStoreLock(() => {
+          const store = getStore();
+          const backupsDir = getWritableDataDir('backups');
+          fs.mkdirSync(backupsDir, { recursive: true });
+          const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+          const fileName = `rivo-snapshot-${stamp}.json`;
+          const targetPath = path.join(backupsDir, fileName);
+          const payload = JSON.stringify(
+            {
+              createdAt: new Date().toISOString(),
+              createdBy: actor.email,
+              store,
+            },
+            null,
+            2
+          );
+          fs.writeFileSync(targetPath, payload, 'utf8');
+          appendAuditLog({
+            actorUid: actor.uid,
+            actorEmail: actor.email,
+            actorRole: req.adminRole!,
+            action: 'DATABASE_SNAPSHOT_SAVED',
+            targetType: 'SYSTEM',
+            targetId: fileName,
+            details: { sizeBytes: Buffer.byteLength(payload, 'utf8') },
+          });
+          pushSystemLog({
+            level: 'INFO',
+            category: 'ADMIN',
+            message: `Database snapshot saved: ${fileName}`,
+          });
+          persistStore();
+          return {
+            fileName,
+            sizeBytes: Buffer.byteLength(payload, 'utf8'),
+            ...getBackupSummaryAndList(),
+          };
+        });
+        res.status(201).json(result);
+      } catch (err: any) {
+        res.status(500).json({ error: err?.message || 'Unable to create backup snapshot.' });
+      }
+    }
+  );
+
+  app.get(
+    '/api/admin/system-logs',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN']),
+    (_req, res) => {
+      const voiceStatus = getVoiceProviderStatus();
+      res.json({
+        logs: getSystemLogs(200),
+        runtime: {
+          nodeVersion: process.version,
+          uptimeSec: Math.round(process.uptime()),
+          memoryMb: Math.round(process.memoryUsage().rss / (1024 * 1024)),
+          voiceProvider: voiceStatus.provider,
+          voiceConfigured: voiceStatus.configured,
+          serverless: isServerlessRuntime(),
+        },
+      });
     }
   );
 
@@ -12313,6 +14866,7 @@ export function createRivoApiApp(): express.Express {
       const u = req.authUser!;
       try {
         const proposal = await withStoreLock(() => {
+          assertFeatureEnabled({ ...u, adminRole: req.adminRole }, 'marriageEnabled');
           ensureUserRecord({
             uid: u.uid,
             email: u.email,
@@ -12332,7 +14886,7 @@ export function createRivoApiApp(): express.Express {
         sendToUser(proposal.senderId, { type: 'marriage:updated', event: 'PROPOSAL_SENT', proposal });
         res.status(201).json({ proposal });
       } catch (err: any) {
-        res.status(400).json({ error: err.message || 'Could not send marriage proposal.' });
+        res.status(err?.statusCode === 503 ? 503 : 400).json({ error: err.message || 'Could not send marriage proposal.' });
       }
     }
   );
@@ -13201,7 +15755,7 @@ export function createRivoApiApp(): express.Express {
   app.get(
     '/api/admin/marriage',
     requireAuth,
-    requireAdminRole(['SUPER_ADMIN', 'MODERATOR']),
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'MODERATOR']),
     (_req, res) => {
       res.json(getAdminMarriageOverview());
     }
@@ -13256,7 +15810,9 @@ export function createRivoApiApp(): express.Express {
     const store = getStore();
     const isAdmin = Boolean(
       store.adminRoles[u.uid] &&
-        ['SUPER_ADMIN', 'MODERATOR', 'FINANCE_ADMIN'].includes(store.adminRoles[u.uid])
+        ['SUPER_ADMIN', 'ADMIN', 'MODERATOR', 'FINANCE_ADMIN', 'SUPPORT_STAFF'].includes(
+          store.adminRoles[u.uid]
+        )
     );
     const owningTicket = store.supportTickets.find(
       (t) =>
@@ -13425,7 +15981,7 @@ export function createRivoApiApp(): express.Express {
   app.get(
     '/api/admin/support/tickets',
     requireAuth,
-    requireAdminRole(['SUPER_ADMIN', 'MODERATOR', 'FINANCE_ADMIN']),
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'MODERATOR', 'FINANCE_ADMIN', 'SUPPORT_STAFF']),
     (req, res) => {
       const store = getStore();
       const statusFilter = String(req.query.status || '').trim().toUpperCase();
@@ -13441,7 +15997,7 @@ export function createRivoApiApp(): express.Express {
   app.post(
     '/api/admin/support/tickets/:ticketId/assign',
     requireAuth,
-    requireAdminRole(['SUPER_ADMIN', 'MODERATOR', 'FINANCE_ADMIN']),
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'MODERATOR', 'FINANCE_ADMIN', 'SUPPORT_STAFF']),
     async (req: AuthedRequest, res) => {
       const u = req.authUser!;
       try {
@@ -13478,7 +16034,7 @@ export function createRivoApiApp(): express.Express {
   app.post(
     '/api/admin/support/tickets/:ticketId/reply',
     requireAuth,
-    requireAdminRole(['SUPER_ADMIN', 'MODERATOR', 'FINANCE_ADMIN']),
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'MODERATOR', 'FINANCE_ADMIN', 'SUPPORT_STAFF']),
     async (req: AuthedRequest, res) => {
       const u = req.authUser!;
       const message = String(req.body?.message || '').trim().slice(0, 2000);
@@ -13551,7 +16107,7 @@ export function createRivoApiApp(): express.Express {
   app.patch(
     '/api/admin/support/tickets/:ticketId/status',
     requireAuth,
-    requireAdminRole(['SUPER_ADMIN', 'MODERATOR', 'FINANCE_ADMIN']),
+    requireAdminRole(['SUPER_ADMIN', 'ADMIN', 'MODERATOR', 'FINANCE_ADMIN', 'SUPPORT_STAFF']),
     async (req: AuthedRequest, res) => {
       const u = req.authUser!;
       const statusRaw = String(req.body?.status || '').trim().toUpperCase();
@@ -13646,7 +16202,16 @@ async function startServer() {
   // HTTP + WEBSOCKET SERVER ON PORT 3000
   // --------------------------------------------------------------------------
   const server = http.createServer(app);
-  const wss = new WebSocketServer({ noServer: true });
+  // Render / reverse-proxy safe keep-alive timeouts (prevents random 502 races)
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
+  server.requestTimeout = 30_000;
+
+  const wss = new WebSocketServer({
+    noServer: true,
+    maxPayload: 64 * 1024,
+    perMessageDeflate: false,
+  });
 
   server.on('upgrade', (request, socket, head) => {
     const pathname = new URL(request.url || '/', 'http://localhost').pathname;
@@ -13759,18 +16324,34 @@ export class ErrorOverlay extends HTMLElement {}
     });
   } else {
     const distPath = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distPath));
+    app.use(
+      express.static(distPath, {
+        etag: true,
+        lastModified: true,
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('index.html') || filePath.endsWith('sw.js') || filePath.endsWith('manifest.webmanifest')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else {
+            res.setHeader('Cache-Control', 'public, max-age=604800');
+          }
+        },
+      })
+    );
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }
 
   const hasOtherSocketInRoom = (uid: string, roomId: string, exclude: WsClientMeta): boolean => {
-    for (const client of wsClients) {
+    const bucket = wsByRoom.get(roomId);
+    if (!bucket || bucket.size === 0) return false;
+    for (const client of bucket) {
       if (
         client !== exclude &&
         client.uid === uid &&
-        client.roomId === roomId &&
         client.ws.readyState === WebSocket.OPEN
       ) {
         return true;
@@ -13786,8 +16367,12 @@ export class ErrorOverlay extends HTMLElement {}
       username: 'Guest',
       roomId: null,
       gameSessionId: null,
+      isAlive: true,
     };
     wsClients.add(meta);
+    ws.on('pong', () => {
+      meta.isAlive = true;
+    });
 
     ws.on('message', async (raw) => {
       try {
@@ -13813,7 +16398,7 @@ export class ErrorOverlay extends HTMLElement {}
             ws.close(4001, 'Session replaced');
             return;
           }
-          meta.uid = verified.uid;
+          setClientUid(meta, verified.uid);
           meta.sessionId = sessionCheck.session.activeSessionId;
           meta.deviceId = sessionCheck.session.activeDeviceId;
           meta.username = getStore().users[verified.uid]?.username || verified.name;
@@ -13886,7 +16471,7 @@ export class ErrorOverlay extends HTMLElement {}
             }
           }
 
-          meta.roomId = msg.roomId;
+          setClientRoomId(meta, msg.roomId);
           const room = getStore().rooms[msg.roomId];
           if (room) {
             let latestSanitized = sanitizeRoom(room);
@@ -13914,7 +16499,7 @@ export class ErrorOverlay extends HTMLElement {}
         if (msg.type === 'room:unsubscribe') {
           const prevRoomId = meta.roomId;
           const uid = meta.uid;
-          meta.roomId = null;
+          setClientRoomId(meta, null);
           if (prevRoomId && uid) {
             broadcastToRoom(prevRoomId, { type: 'rtc:peer-left', peerUid: uid }, uid);
             if (!hasOtherSocketInRoom(uid, prevRoomId, meta)) {
@@ -14045,7 +16630,7 @@ export class ErrorOverlay extends HTMLElement {}
 
         // Live Multiplayer Game Subscriptions
         if (msg.type === 'game:subscribe' && typeof msg.sessionId === 'string') {
-          meta.gameSessionId = msg.sessionId;
+          setClientGameSessionId(meta, msg.sessionId);
           const session = getLiveGameSession(msg.sessionId);
           if (session) {
             ws.send(
@@ -14059,7 +16644,7 @@ export class ErrorOverlay extends HTMLElement {}
         }
 
         if (msg.type === 'game:unsubscribe') {
-          meta.gameSessionId = null;
+          setClientGameSessionId(meta, null);
           return;
         }
 
@@ -14105,12 +16690,19 @@ export class ErrorOverlay extends HTMLElement {}
           }
           return;
         }
-        // Game Match Voice Engine Signaling (channel id = match id; reuses voice room WebRTC mesh)
+        // Game Match Voice Engine Signaling (enforces admin/host voice rules & Space Traitor dead-player isolation)
         if (msg.type === 'game_voice:join' && typeof msg.matchId === 'string' && meta.uid) {
-          const matchId = msg.matchId.trim().slice(0, 64);
-          const gameRoom = getGameRoom(matchId);
-          if (!gameRoom || !gameRoom.players.some((p) => p.uid === meta.uid)) {
+          const matchId = msg.matchId.trim().slice(0, 128);
+          const gRoom = getGameRoom(matchId);
+          const gameMatch = gRoom || getLiveGameSession(matchId);
+          if (!gameMatch || !gameMatch.players.some((p) => p.uid === meta.uid)) {
             return;
+          }
+          if (gRoom) {
+            const rule = getResolvedGameRule(gRoom.gameId, getStore().gameConfig);
+            if (getStore().gameConfig?.voiceChatGlobalEnabled === false || !rule.voiceEnabled || gRoom.voiceEnabled === false) {
+              return;
+            }
           }
           if (meta.gameVoiceRoomId && meta.gameVoiceRoomId !== matchId) {
             broadcastToGameVoiceChannel(
@@ -14119,7 +16711,7 @@ export class ErrorOverlay extends HTMLElement {}
               meta.uid
             );
           }
-          meta.gameVoiceRoomId = matchId;
+          setClientGameVoiceRoomId(meta, matchId);
           broadcastToGameVoiceChannel(
             matchId,
             { type: 'game_voice:peer-joined', matchId, peerUid: meta.uid, username: meta.username },
@@ -14130,7 +16722,7 @@ export class ErrorOverlay extends HTMLElement {}
 
         if (msg.type === 'game_voice:leave' && meta.uid) {
           const prevMatchId = meta.gameVoiceRoomId;
-          meta.gameVoiceRoomId = null;
+          setClientGameVoiceRoomId(meta, null);
           if (prevMatchId) {
             broadcastToGameVoiceChannel(
               prevMatchId,
@@ -14142,15 +16734,21 @@ export class ErrorOverlay extends HTMLElement {}
         }
 
         if (msg.type === 'game_voice:state' && meta.gameVoiceRoomId && meta.uid) {
+          const gRoom = getGameRoom(meta.gameVoiceRoomId);
+          const isDeadSpace =
+            Boolean(gRoom) &&
+            gRoom!.gameId === 'space_traitor' &&
+            gRoom!.status === 'PLAYING' &&
+            gRoom!.spaceTraitor?.players[meta.uid]?.alive === false;
           broadcastToGameVoiceChannel(
             meta.gameVoiceRoomId,
             {
               type: 'game_voice:state',
               matchId: meta.gameVoiceRoomId,
               peerUid: meta.uid,
-              isMicLive: Boolean(msg.isMicLive),
-              isMicMuted: Boolean(msg.isMicMuted),
-              isSpeaking: Boolean(msg.isSpeaking) && Boolean(msg.isMicLive) && !Boolean(msg.isMicMuted),
+              isMicLive: isDeadSpace ? false : Boolean(msg.isMicLive),
+              isMicMuted: isDeadSpace ? true : Boolean(msg.isMicMuted),
+              isSpeaking: !isDeadSpace && Boolean(msg.isSpeaking) && Boolean(msg.isMicLive) && !Boolean(msg.isMicMuted),
               teamOnly: Boolean(msg.teamOnly),
             },
             meta.uid
@@ -14166,11 +16764,21 @@ export class ErrorOverlay extends HTMLElement {}
           meta.uid &&
           typeof msg.targetUid === 'string'
         ) {
-          const gameRoom = getGameRoom(meta.gameVoiceRoomId);
+          const gRoom = getGameRoom(meta.gameVoiceRoomId);
+          const gameMatch = gRoom || getLiveGameSession(meta.gameVoiceRoomId);
+          if (gRoom && gRoom.gameId === 'space_traitor' && gRoom.status === 'PLAYING' && gRoom.spaceTraitor) {
+            const st = gRoom.spaceTraitor;
+            const senderAlive = st.players[meta.uid]?.alive !== false;
+            const targetAlive = st.players[msg.targetUid]?.alive !== false;
+            if (!senderAlive && targetAlive) {
+              // Dead Space Traitor players cannot relay voice signaling to living players
+              return;
+            }
+          }
           if (
-            gameRoom &&
-            gameRoom.players.some((p) => p.uid === meta.uid) &&
-            gameRoom.players.some((p) => p.uid === msg.targetUid)
+            gameMatch &&
+            gameMatch.players.some((p) => p.uid === meta.uid) &&
+            gameMatch.players.some((p) => p.uid === msg.targetUid)
           ) {
             sendToUserInGameVoiceChannel(meta.gameVoiceRoomId, msg.targetUid, {
               type: msg.type,
@@ -14230,6 +16838,10 @@ export class ErrorOverlay extends HTMLElement {}
       const prevGameVoiceId = meta.gameVoiceRoomId;
       const uid = meta.uid;
       wsClients.delete(meta);
+      setClientUid(meta, null);
+      setClientRoomId(meta, null);
+      setClientGameVoiceRoomId(meta, null);
+      setClientGameSessionId(meta, null);
       if (prevGameVoiceId && uid) {
         broadcastToGameVoiceChannel(
           prevGameVoiceId,
@@ -14238,11 +16850,14 @@ export class ErrorOverlay extends HTMLElement {}
         );
       }
       if (uid) {
+        const uidBucket = wsByUid.get(uid);
         let hasOtherOpenSocket = false;
-        for (const client of wsClients) {
-          if (client.uid === uid && client.ws.readyState === WebSocket.OPEN) {
-            hasOtherOpenSocket = true;
-            break;
+        if (uidBucket) {
+          for (const client of uidBucket) {
+            if (client.ws.readyState === WebSocket.OPEN) {
+              hasOtherOpenSocket = true;
+              break;
+            }
           }
         }
         if (!hasOtherOpenSocket) {
@@ -14314,7 +16929,7 @@ export class ErrorOverlay extends HTMLElement {}
       .catch(() => {});
   };
 
-  setInterval(() => {
+  const ludoTickTimer = setInterval(() => {
     const { updatedRoomIds, finishedWinnerUids } = tickActiveLudoRooms();
     for (const roomId of updatedRoomIds) {
       broadcastUserGameRoom(roomId);
@@ -14328,29 +16943,27 @@ export class ErrorOverlay extends HTMLElement {}
   // --------------------------------------------------------------------------
   // SERVER-SIDE KART SMASH 15 Hz RACE SYNC & PRACTICE BOT PACING
   // --------------------------------------------------------------------------
-  setInterval(() => {
+  const kartTickTimer = setInterval(() => {
     const { snapshots, finishedRoomIds, walletUpdateUids } = tickActiveKartRaces();
-    for (const snap of snapshots) {
-      const gRoom = getGameRoom(snap.roomId);
-      if (!gRoom) continue;
-      const payload = JSON.stringify({
-        type: 'kart:snapshot',
-        roomId: snap.roomId,
-        phase: snap.phase,
-        countdownEndsAtMs: snap.countdownEndsAtMs,
-        liveOrder: snap.liveOrder,
-        finishOrder: snap.finishOrder,
-        racers: snap.racers,
-        serverTimeMs: Date.now(),
-      });
-      for (const client of wsClients) {
-        if (
-          client.uid &&
-          gRoom.players.some((p) => p.uid === client.uid) &&
-          client.ws.readyState === WebSocket.OPEN
-        ) {
-          client.ws.send(payload);
-        }
+    if (snapshots.length > 0 && wsByUid.size > 0) {
+      const nowMs = Date.now();
+      for (const snap of snapshots) {
+        const gRoom = getGameRoom(snap.roomId);
+        if (!gRoom) continue;
+        const payload = JSON.stringify({
+          type: 'kart:snapshot',
+          roomId: snap.roomId,
+          trackId: snap.trackId,
+          phase: snap.phase,
+          countdownEndsAtMs: snap.countdownEndsAtMs,
+          liveOrder: snap.liveOrder,
+          finishOrder: snap.finishOrder,
+          itemBoxes: snap.itemBoxes,
+          lastItemEvent: snap.lastItemEvent,
+          racers: snap.racers,
+          serverTimeMs: nowMs,
+        });
+        sendRawToUids(gRoom.players.map((p) => p.uid), payload);
       }
     }
     for (const roomId of finishedRoomIds) {
@@ -14367,20 +16980,14 @@ export class ErrorOverlay extends HTMLElement {}
   // --------------------------------------------------------------------------
   // SERVER-SIDE SPACE TRAITOR 15 Hz MOVEMENT SYNC & PHASE/BOT TICKER
   // --------------------------------------------------------------------------
-  setInterval(() => {
+  const spaceTickTimer = setInterval(() => {
     const { snapshots, phaseChangedRoomIds, walletUpdateUids } = tickActiveSpaceTraitorRooms();
-    for (const snap of snapshots) {
-      const gRoom = getGameRoom(snap.roomId);
-      if (!gRoom) continue;
-      const payload = JSON.stringify(snap);
-      for (const client of wsClients) {
-        if (
-          client.uid &&
-          gRoom.players.some((p) => p.uid === client.uid) &&
-          client.ws.readyState === WebSocket.OPEN
-        ) {
-          client.ws.send(payload);
-        }
+    if (snapshots.length > 0 && wsByUid.size > 0) {
+      for (const snap of snapshots) {
+        const gRoom = getGameRoom(snap.roomId);
+        if (!gRoom) continue;
+        const payload = JSON.stringify(snap);
+        sendRawToUids(gRoom.players.map((p) => p.uid), payload);
       }
     }
     for (const roomId of phaseChangedRoomIds) {
@@ -14410,7 +17017,7 @@ export class ErrorOverlay extends HTMLElement {}
     cleanupOrphanedUploads(collectReferencedMediaAssetIds());
   });
 
-  setInterval(() => {
+  const maintenanceTickTimer = setInterval(() => {
     void withStoreLock(() => {
       const store = getStore();
       const now = new Date();
@@ -14609,7 +17216,7 @@ export class ErrorOverlay extends HTMLElement {}
   // --------------------------------------------------------------------------
   // SERVER-SIDE VIDEO ROOM AUTO-ADVANCE SWEEP (EVERY 2 SECONDS)
   // --------------------------------------------------------------------------
-  setInterval(() => {
+  const youtubeTickTimer = setInterval(() => {
     void withStoreLock(() => {
       const nowMs = Date.now();
       const advancedRooms = settleEndedYouTubeVideos(nowMs);
@@ -14629,6 +17236,108 @@ export class ErrorOverlay extends HTMLElement {}
     });
   }, 2_000);
 
+  // WebSocket ping/pong heartbeat every 30s to terminate stale/zombie mobile sockets
+  const wsHeartbeatTimer = setInterval(() => {
+    for (const client of wsClients) {
+      if (client.isAlive === false) {
+        try {
+          client.ws.terminate();
+        } catch {
+          // ignore
+        }
+        continue;
+      }
+      client.isAlive = false;
+      try {
+        if (client.ws.readyState === WebSocket.OPEN) {
+          client.ws.ping();
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }, 30_000);
+  if (typeof wsHeartbeatTimer.unref === 'function') {
+    wsHeartbeatTimer.unref();
+  }
+
+  // Wire multi-instance cluster bus remote events strictly to local sockets (fromCluster=true prevents loops)
+  const unsubscribeClusterBus = clusterBus.onRemoteEvent((env) => {
+    if (env.scope === 'room' && env.targetId) {
+      broadcastToRoom(env.targetId, env.payload, env.excludeUid, true);
+    } else if (env.scope === 'user' && env.targetId) {
+      sendToUser(env.targetId, env.payload, true);
+    } else if (env.scope === 'game_voice' && env.targetId) {
+      broadcastToGameVoiceChannel(env.targetId, env.payload, env.excludeUid, true);
+    } else if (env.scope === 'global') {
+      broadcastGlobal(env.payload, true);
+    }
+  });
+
+  // Graceful shutdown & crash safety handlers (critical for Render zero-downtime restarts)
+  let shutdownStarted = false;
+  const performGracefulShutdown = (reason: string, exitCode = 0) => {
+    if (shutdownStarted) return;
+    shutdownStarted = true;
+    isServerShuttingDown = true;
+    console.log(`[RIVO] Graceful shutdown initiated (${reason})...`);
+
+    clearInterval(ludoTickTimer);
+    clearInterval(kartTickTimer);
+    clearInterval(spaceTickTimer);
+    clearInterval(maintenanceTickTimer);
+    clearInterval(youtubeTickTimer);
+    clearInterval(wsHeartbeatTimer);
+    unsubscribeClusterBus();
+    clusterBus.close();
+    stopPerfMonitor();
+
+    for (const timer of pendingRoomDisconnectTimers.values()) {
+      clearTimeout(timer);
+    }
+    pendingRoomDisconnectTimers.clear();
+
+    for (const client of wsClients) {
+      try {
+        client.ws.close(1001, 'Server restarting');
+      } catch {
+        // ignore
+      }
+    }
+
+    try {
+      flushPendingStoreSave();
+    } catch {
+      // ignore
+    }
+
+    void closeStorePersistenceLayer().catch(() => {
+      // ignore shutdown drain error
+    });
+
+    const forceTimer = setTimeout(() => {
+      console.warn('[RIVO] Forced exit after shutdown timeout.');
+      process.exit(exitCode);
+    }, 8_000);
+    if (typeof forceTimer.unref === 'function') forceTimer.unref();
+
+    server.close(() => {
+      console.log('[RIVO] HTTP server closed cleanly.');
+      process.exit(exitCode);
+    });
+  };
+
+  process.on('SIGTERM', () => performGracefulShutdown('SIGTERM', 0));
+  process.on('SIGINT', () => performGracefulShutdown('SIGINT', 0));
+  process.on('unhandledRejection', (reason) => {
+    const msg = reason instanceof Error ? reason.message : String(reason || 'unknown');
+    console.error('[RIVO] Unhandled promise rejection:', msg);
+  });
+  process.on('uncaughtException', (err) => {
+    console.error('[RIVO] Uncaught exception:', err?.message || 'unknown');
+    performGracefulShutdown('uncaughtException', 1);
+  });
+
   server.on('error', (err) => {
     console.error(`RIVO HTTP server error on port ${PORT}:`, err);
     process.exit(1);
@@ -14636,6 +17345,16 @@ export class ErrorOverlay extends HTMLElement {}
 
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`RIVO server running on http://0.0.0.0:${PORT}`);
+    if (!isServerlessRuntime()) {
+      void Promise.all([
+        initStorePersistenceLayer(),
+        clusterBus.autoConnectRedisIfConfigured(),
+      ]).then(([dbStatus, redisStatus]) => {
+        console.log(
+          `[RIVO INFRA] PostgreSQL=${dbStatus.state} (connected=${dbStatus.connected}, migrationApplied=${dbStatus.migrationApplied}) | Redis=${redisStatus.state} (connected=${redisStatus.connected}, mode=${redisStatus.mode})`
+        );
+      });
+    }
   });
 }
 

@@ -39,6 +39,7 @@ export interface VoiceTokenResponse {
   renewBeforeSec?: number;
   error?: string;
   requiredEnv?: string[];
+  missingEnv?: string[];
 }
 
 export function sanitizeAgoraChannelId(rawRoomId: string): string {
@@ -53,13 +54,25 @@ export function sanitizeAgoraChannelId(rawRoomId: string): string {
   return `rivo_${hash}`;
 }
 
+function stripOptionalEnvQuotes(raw: string): string {
+  const trimmed = raw.trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'") && trimmed.length >= 2)
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
 function readEnvWithCaseFallback(canonicalName: string): string {
-  const direct = String(process.env[canonicalName] || '').trim();
+  const direct = stripOptionalEnvQuotes(String(process.env[canonicalName] || ''));
   if (direct) return direct;
   const targetUpper = canonicalName.toUpperCase();
   for (const [key, val] of Object.entries(process.env)) {
     if (key.toUpperCase() === targetUpper && typeof val === 'string' && val.trim()) {
-      return val.trim();
+      const cleaned = stripOptionalEnvQuotes(val);
+      if (cleaned) return cleaned;
     }
   }
   return '';
@@ -78,7 +91,7 @@ export function isAgoraVoiceConfigured(): boolean {
 }
 
 export function resolveVoiceProvider(): VoiceProviderType {
-  const explicit = String(process.env.VOICE_PROVIDER || '').trim().toLowerCase();
+  const explicit = stripOptionalEnvQuotes(String(process.env.VOICE_PROVIDER || '')).toLowerCase();
   if (explicit === 'agora') return 'agora';
   if (explicit === 'livekit') return 'livekit';
 
@@ -107,7 +120,7 @@ export function getVoiceProviderStatus(): {
       configured: false,
       requiredEnv: reqEnv,
       missingEnv: reqEnv,
-      error: 'Voice is not configured',
+      error: 'Voice is not configured (VOICE_ENGINE_DISABLED=true on server).',
     };
   }
 
@@ -122,7 +135,7 @@ export function getVoiceProviderStatus(): {
         configured: false,
         requiredEnv: ['AGORA_APP_ID', 'AGORA_APP_CERTIFICATE'],
         missingEnv,
-        error: 'Voice is not configured',
+        error: `Voice is not configured. Missing server env: ${missingEnv.join(', ')}.`,
       };
     }
     if (!/^[0-9a-fA-F]{32}$/.test(appId) || !/^[0-9a-fA-F]{32}$/.test(appCert)) {
@@ -142,9 +155,9 @@ export function getVoiceProviderStatus(): {
     };
   }
 
-  const lkUrl = String(process.env.LIVEKIT_URL || '').trim();
-  const lkKey = String(process.env.LIVEKIT_API_KEY || '').trim();
-  const lkSecret = String(process.env.LIVEKIT_API_SECRET || '').trim();
+  const lkUrl = stripOptionalEnvQuotes(String(process.env.LIVEKIT_URL || ''));
+  const lkKey = stripOptionalEnvQuotes(String(process.env.LIVEKIT_API_KEY || ''));
+  const lkSecret = stripOptionalEnvQuotes(String(process.env.LIVEKIT_API_SECRET || ''));
   const missingLk: string[] = [];
   if (!lkUrl) missingLk.push('LIVEKIT_URL');
   if (!lkKey) missingLk.push('LIVEKIT_API_KEY');
@@ -155,7 +168,7 @@ export function getVoiceProviderStatus(): {
       configured: false,
       requiredEnv: ['LIVEKIT_URL', 'LIVEKIT_API_KEY', 'LIVEKIT_API_SECRET'],
       missingEnv: missingLk,
-      error: 'Voice is not configured',
+      error: `Voice is not configured. Missing server env: ${missingLk.join(', ')}.`,
     };
   }
   return {
@@ -199,6 +212,7 @@ export async function issueVoiceRoomToken(params: {
       uid,
       error: status.error || 'Voice is not configured',
       requiredEnv: status.requiredEnv,
+      missingEnv: status.missingEnv,
     };
   }
 

@@ -88,12 +88,12 @@ export const DailyLoginPopup: React.FC<DailyLoginPopupProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[92] bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-[92] bg-black/82 flex items-end sm:items-center justify-center p-0 sm:p-4"
       onClick={onClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md max-h-[92dvh] overflow-y-auto rounded-t-[28px] sm:rounded-[28px] bg-[#0F1826] border border-[#24364A] text-white shadow-2xl"
+        className="w-full max-w-md max-h-[92dvh] pb-safe overflow-y-auto rounded-t-[28px] sm:rounded-[28px] bg-[#0F1826] border border-[#24364A] text-white shadow-2xl"
       >
         {/* Top Banner Header */}
         <div className="relative px-5 pt-5 pb-4 bg-gradient-to-b from-[#087FFF]/25 via-[#111E32] to-[#0F1826] border-b border-[#24364A]/70">
@@ -116,32 +116,38 @@ export const DailyLoginPopup: React.FC<DailyLoginPopupProps> = ({
             </button>
           </div>
 
-          {status.streakResetNotice && !isClaimedToday && (
+          {status.streakResetNotice && !isClaimedToday && (status.skippedDays?.length || 0) > 0 && (
             <p className="mt-2 text-[11px] text-amber-300">
-              A day was missed — your streak started fresh at Day 1.
+              Missed {status.skippedDays.map((d) => `Day ${d}`).join(', ')} marked as Skipped — continuing your schedule at Day {activeDay}.
             </p>
           )}
 
           {/* 7-Day Row */}
-          <div className="mt-4 grid grid-cols-7 gap-1.5">
+          <div className="mt-4 grid grid-cols-7 gap-1 sm:gap-1.5">
             {DAILY_LOGIN_REWARDS.map((item) => {
               const isClaimed = status.claimedDays.includes(item.day);
+              const isSkipped = (status.skippedDays || []).includes(item.day) && !isClaimed;
               const isToday = item.day === activeDay;
               return (
                 <div
                   key={item.day}
-                  className={`rounded-xl py-2 px-1 flex flex-col items-center justify-center border text-center transition-all ${
+                  title={isSkipped ? `Day ${item.day} missed (Skipped)` : `Day ${item.day}`}
+                  className={`rounded-xl py-2 px-0.5 sm:px-1 flex flex-col items-center justify-center border text-center transition-all ${
                     isClaimed
                       ? 'bg-emerald-500/15 border-emerald-400/45 text-emerald-300'
-                      : isToday
-                        ? 'bg-[#087FFF]/25 border-[#38B6FF] text-white shadow-[0_0_12px_rgba(56,182,255,0.3)]'
-                        : 'bg-[#111A28] border-[#24364A]/80 text-[#91A1B5]'
+                      : isSkipped
+                        ? 'bg-rose-950/30 border-rose-500/35 text-rose-300/80 opacity-75'
+                        : isToday
+                          ? 'bg-[#087FFF]/25 border-[#38B6FF] text-white shadow-[0_0_12px_rgba(56,182,255,0.3)]'
+                          : 'bg-[#111A28] border-[#24364A]/80 text-[#91A1B5]'
                   }`}
                 >
                   <span className="text-[10px] font-bold leading-none">D{item.day}</span>
                   <div className="mt-1 w-6 h-6 rounded-full flex items-center justify-center bg-black/25">
                     {isClaimed ? (
                       <Check className="w-3.5 h-3.5 text-emerald-400" />
+                    ) : isSkipped ? (
+                      <X className="w-3.5 h-3.5 text-rose-400" />
                     ) : item.bonusType === 'GIFT_PACKAGE' || item.bonusType === 'MYSTERY_GIFT' ? (
                       <Gift className="w-3.5 h-3.5 text-amber-300" />
                     ) : item.bonusType === 'ENTRANCE' || item.bonusType === 'CHOICE_FRAME_OR_ENTRANCE' ? (
@@ -151,7 +157,7 @@ export const DailyLoginPopup: React.FC<DailyLoginPopupProps> = ({
                     )}
                   </div>
                   <span className="mt-1 text-[9px] font-mono-num tabular-nums font-bold leading-none">
-                    {item.coins}
+                    {isSkipped ? 'Skip' : item.coins}
                   </span>
                 </div>
               );
@@ -240,20 +246,27 @@ export const DailyLoginPopup: React.FC<DailyLoginPopupProps> = ({
             <div className="grid grid-cols-3 gap-2">
               {comingUpRewards.map((item) => {
                 const done = status.claimedDays.includes(item.day);
+                const skipped = (status.skippedDays || []).includes(item.day) && !done;
                 return (
                     <div
                       key={item.day}
                       className={`rounded-xl p-2.5 border text-center space-y-1 ${
                         done
                           ? 'bg-emerald-500/10 border-emerald-400/35'
-                          : item.bonusType === 'GIFT_PACKAGE' || item.bonusType === 'MYSTERY_GIFT'
-                            ? 'bg-amber-500/10 border-amber-400/35'
-                            : 'bg-[#111A28] border-[#24364A]/80'
+                          : skipped
+                            ? 'bg-rose-950/25 border-rose-500/30 opacity-75'
+                            : item.bonusType === 'GIFT_PACKAGE' || item.bonusType === 'MYSTERY_GIFT'
+                              ? 'bg-amber-500/10 border-amber-400/35'
+                              : 'bg-[#111A28] border-[#24364A]/80'
                       }`}
                     >
                       <div className="flex items-center justify-between text-[10px] font-bold">
                         <span className="text-[#91A1B5]">Day {item.day}</span>
-                        {done && <Check className="w-3 h-3 text-emerald-400" />}
+                        {done ? (
+                          <Check className="w-3 h-3 text-emerald-400" />
+                        ) : skipped ? (
+                          <span className="text-[9px] text-rose-400 font-bold">Skipped</span>
+                        ) : null}
                       </div>
                       <div className="h-8 flex items-center justify-center">
                         {item.frameImageUrl ? (

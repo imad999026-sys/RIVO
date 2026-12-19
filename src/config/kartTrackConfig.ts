@@ -216,6 +216,15 @@ export const KART_TRACK_CHECKPOINTS: readonly TrackCheckpoint[] = Array.from(
   }
 );
 
+export interface TrackItemBoxSpot {
+  id: string;
+  t: number;
+  laneOffset: number;
+  x: number;
+  z: number;
+  yaw: number;
+}
+
 /**
  * 8 Nitro boost pickups placed along straights & corner exits.
  */
@@ -236,6 +245,27 @@ export const KART_TRACK_NITRO_PADS: readonly TrackNitroPad[] = [
     laneOffset: pad.laneOffset,
     x: pose.x + pose.rx * pad.laneOffset,
     z: pose.z + pose.rz * pad.laneOffset,
+    yaw: pose.yaw,
+  };
+});
+
+/**
+ * 5 Mystery Item Box spots synchronized between Three.js arena & server race engine.
+ */
+export const KART_ITEM_BOX_SPOTS: readonly TrackItemBoxSpot[] = [
+  { t: 0.14, laneOffset: 0 },
+  { t: 0.36, laneOffset: -1.5 },
+  { t: 0.58, laneOffset: 1.6 },
+  { t: 0.78, laneOffset: -1.4 },
+  { t: 0.92, laneOffset: 1.2 },
+].map((box, idx) => {
+  const pose = getInterpolatedTrackPose(box.t);
+  return {
+    id: `box_${idx}`,
+    t: box.t,
+    laneOffset: box.laneOffset,
+    x: pose.x + pose.rx * box.laneOffset,
+    z: pose.z + pose.rz * box.laneOffset,
     yaw: pose.yaw,
   };
 });

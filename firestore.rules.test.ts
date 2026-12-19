@@ -192,4 +192,27 @@ export const DIRTY_DOZEN_CASES: DirtyDozenTestCase[] = [
     actor: { uid: 'attacker_1', email: 'user@example.com', email_verified: true },
     expected: 'PERMISSION_DENIED',
   },
+  {
+    id: 17,
+    name: 'SUPPORT_STAFF blocked from reading/modifying sensitive wallets',
+    operation: 'get',
+    path: 'wallets/victim_1',
+    actor: { uid: 'support_1', email: 'support@example.com', email_verified: true },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 18,
+    name: 'Notification with mismatched recipientId field instead of userId',
+    operation: 'create',
+    path: 'notifications/notif_bad_1',
+    actor: { uid: 'attacker_1', email: 'user@example.com', email_verified: true },
+    payload: {
+      recipientId: 'victim_1',
+      type: 'SYSTEM',
+      title: 'Fake Alert',
+      body: 'Bad schema',
+      isRead: false,
+    },
+    expected: 'PERMISSION_DENIED',
+  },
 ];

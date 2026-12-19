@@ -616,6 +616,28 @@ export function awardDailyTaskBonusLevelPoints(params: {
   const remainderBefore = user.levelCoinRemainder || 0;
   const levelBefore = calculateLevelFromPoints(pointsBefore).level;
 
+  if (!store.awardedExpKeys || typeof store.awardedExpKeys !== 'object') {
+    store.awardedExpKeys = {};
+  }
+  const taskIdemKey = `user_lvl_task:${referenceId}`;
+  if (store.awardedExpKeys[taskIdemKey]) {
+    return {
+      pointsAwarded: 0,
+      coinsConsidered: 0,
+      remainderBefore,
+      remainderAfter: remainderBefore,
+      pointsBefore,
+      pointsAfter: pointsBefore,
+      levelBefore,
+      levelAfter: levelBefore,
+      levelProgress: calculateLevelFromPoints(pointsBefore),
+      ledgerEntry: null,
+      levelUpEvent: null,
+      officialMessage: null,
+      skippedReason: 'DUPLICATE_REFERENCE',
+    };
+  }
+
   if (requested <= 0) {
     return {
       pointsAwarded: 0,
@@ -659,6 +681,7 @@ export function awardDailyTaskBonusLevelPoints(params: {
     };
   }
 
+  store.awardedExpKeys[taskIdemKey] = nowIso;
   user.dailyTaskLevelPointsByDate[istDateKey] = earnedToday + pointsAwarded;
   // Prune old date keys beyond 14 days
   const keys = Object.keys(user.dailyTaskLevelPointsByDate).sort();

@@ -415,6 +415,34 @@ export async function getAuthHeaders(): Promise<Record<string, string>> {
   return headers;
 }
 
+// Coalesce simultaneous identical GET requests to eliminate duplicate network traffic
+const inFlightGetRequests = new Map<string, Promise<unknown>>();
+
+function cloneApiValue<T>(val: T): T {
+  if (val && typeof val === 'object') {
+    try {
+      return typeof structuredClone === 'function'
+        ? structuredClone(val)
+        : JSON.parse(JSON.stringify(val));
+    } catch {
+      return val;
+    }
+  }
+  return val;
+}
+
+function getRetryDelayMs(res: Response | null, attempt: number): number {
+  const retryAfterHeader = res?.headers?.get('retry-after');
+  if (retryAfterHeader) {
+    const parsedSec = Number(retryAfterHeader);
+    if (Number.isFinite(parsedSec) && parsedSec > 0) {
+      return Math.min(8_000, parsedSec * 1000 + Math.floor(Math.random() * 250));
+    }
+  }
+  const base = 350 * Math.pow(2, attempt);
+  return Math.min(6_000, base + Math.floor(Math.random() * 220));
+}
+
 export async function apiRequest<T = any>(
   endpoint: string,
   options: {
@@ -422,8 +450,10 @@ export async function apiRequest<T = any>(
     body?: Record<string, unknown>;
     idempotencyKey?: string;
     retries?: number;
+    timeoutMs?: number;
     skipSessionInvalidation?: boolean;
     suppressDebugLogOn404?: boolean;
+    skipDedupe?: boolean;
   } = {}
 ): Promise<T> {
   const method = options.method || 'GET';
@@ -462,17 +492,29 @@ export async function apiRequest<T = any>(
     throw authErr;
   }
 
+  const resolvedUrl = resolveApiUrl(endpoint);
+  const canDedupeGet = method === 'GET' && !options.skipDedupe && !options.body;
+  const dedupeKey = canDedupeGet ? `${user.uid}:${resolvedUrl}` : '';
+  if (canDedupeGet) {
+    const existing = inFlightGetRequests.get(dedupeKey);
+    if (existing) {
+      return existing.then((data) => cloneApiValue(data as T));
+    }
+  }
+
   const maxRetries =
     typeof options.retries === 'number'
       ? Math.max(0, Math.min(3, options.retries))
       : method === 'GET' || Boolean(options.idempotencyKey)
         ? 2
         : 0;
+  const timeoutMs = Math.max(3_000, Math.min(45_000, options.timeoutMs ?? 20_000));
 
+  const runRequest = async (): Promise<T> => {
   let lastError: RivoApiError | null = null;
-  const resolvedUrl = resolveApiUrl(endpoint);
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    let abortTimer: number | null = null;
     try {
       const token = await user.getIdToken();
       const headers: Record<string, string> = {
@@ -491,10 +533,16 @@ export async function apiRequest<T = any>(
         headers['Idempotency-Key'] = options.idempotencyKey;
       }
 
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      if (controller && typeof window !== 'undefined') {
+        abortTimer = window.setTimeout(() => controller.abort(), timeoutMs);
+      }
+
       const res = await fetch(resolvedUrl, {
         method,
         headers,
         body: options.body ? JSON.stringify(options.body) : undefined,
+        signal: controller?.signal,
       });
 
       const contentType = String(res.headers.get('content-type') || '').toLowerCase();
@@ -565,10 +613,10 @@ export async function apiRequest<T = any>(
           throw err;
         }
 
-        const isTransient = res.status === 429 || res.status >= 500;
+        const isTransient = res.status === 429 || res.status === 502 || res.status === 503 || res.status >= 500;
         if (isTransient && attempt < maxRetries) {
           lastError = err;
-          await new Promise((r) => window.setTimeout(r, 400 * Math.pow(2, attempt)));
+          await new Promise((r) => window.setTimeout(r, getRetryDelayMs(res, attempt)));
           continue;
         }
         if (!(options.suppressDebugLogOn404 && err.isNotFound)) {
@@ -588,16 +636,21 @@ export async function apiRequest<T = any>(
       }
       return data as T;
     } catch (err: any) {
+      const isTimeout = err?.name === 'AbortError';
       const isNetworkFailure =
-        err instanceof TypeError || /Failed to fetch|NetworkError|network/i.test(String(err?.message || ''));
+        isTimeout ||
+        err instanceof TypeError ||
+        /Failed to fetch|NetworkError|network/i.test(String(err?.message || ''));
       if (isNetworkFailure && attempt < maxRetries) {
         lastError = err;
-        await new Promise((r) => window.setTimeout(r, 400 * Math.pow(2, attempt)));
+        await new Promise((r) => window.setTimeout(r, getRetryDelayMs(null, attempt)));
         continue;
       }
       if (isNetworkFailure) {
         const netErr = new Error(
-          'Network connection interrupted. Please check your internet and retry.'
+          isTimeout
+            ? 'Request timed out. Please check your connection and retry.'
+            : 'Network connection interrupted. Please check your internet and retry.'
         ) as RivoApiError;
         netErr.status = 0;
         netErr.channel = baseChannel;
@@ -622,10 +675,24 @@ export async function apiRequest<T = any>(
         });
       }
       throw err;
+    } finally {
+      if (abortTimer !== null && typeof window !== 'undefined') {
+        window.clearTimeout(abortTimer);
+      }
     }
   }
 
   throw lastError || new Error('Request failed. Please retry.');
+  };
+
+  if (!canDedupeGet) {
+    return runRequest();
+  }
+  const promise = runRequest().finally(() => {
+    inFlightGetRequests.delete(dedupeKey);
+  });
+  inFlightGetRequests.set(dedupeKey, promise);
+  return promise.then((data) => cloneApiValue(data));
 }
 
 type WsListener = (msg: any) => void;
@@ -744,9 +811,10 @@ export class RivoRealtimeClient {
       }
       if (!this.closedManually) {
         this.lastWsError = `WebSocket closed (code ${ev.code || 1006})`;
-        const delayMs = Math.min(30_000, 2200 * Math.pow(2, Math.min(this.reconnectAttempts, 4)));
+        const baseDelay = Math.min(30_000, 1800 * Math.pow(2, Math.min(this.reconnectAttempts, 4)));
+        const jitter = Math.floor(Math.random() * 900);
         this.reconnectAttempts += 1;
-        this.reconnectTimer = window.setTimeout(() => this.connect(), delayMs);
+        this.reconnectTimer = window.setTimeout(() => this.connect(), baseDelay + jitter);
       }
     };
 

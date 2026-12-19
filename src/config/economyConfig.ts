@@ -453,8 +453,9 @@ export const RIVO_ECONOMY_CONFIG = {
     },
   },
   giftReturns: {
-    coinReturnMinPct: 0.3,
-    coinReturnMaxPct: 0.6,
+    coinReturnFixedPct: 0.35,
+    coinReturnMinPct: 0.35,
+    coinReturnMaxPct: 0.35,
     coinReturnMaxPerSend: 5_000,
     minUnitPriceForCoinReturn: 51, // Gifts priced <= 50 coins receive Charm only (0 coin return)
     charmMultiplier: 0.2, // 10 charm per 50 coins -> floor(totalPrice * 0.2)
@@ -466,6 +467,7 @@ export interface GiftReturnBounds {
   rawMaxCoins: number;
   minCoins: number;
   maxCoins: number;
+  fixedCoins: number;
   maxPerSend: number;
   charm: number;
   coinReturnEligible: boolean;
@@ -492,6 +494,7 @@ export function calculateGiftReturnBounds(
       rawMaxCoins: 0,
       minCoins: 0,
       maxCoins: 0,
+      fixedCoins: 0,
       maxPerSend,
       charm,
       coinReturnEligible: false,
@@ -500,20 +503,17 @@ export function calculateGiftReturnBounds(
 
   // Strictly guarantee returned coins can NEVER reach or exceed total gift price
   const strictUpperCap = Math.min(maxPerSend, Math.max(0, safeTotal - 1));
-  const rawMaxCoins = Math.min(
+  const fixedCoins = Math.min(
     strictUpperCap,
-    Math.max(0, Math.floor(safeTotal * cfg.coinReturnMaxPct + 1e-9))
-  );
-  const rawMinCoins = Math.min(
-    rawMaxCoins,
-    Math.max(0, Math.floor(safeTotal * cfg.coinReturnMinPct + 1e-9))
+    Math.max(0, Math.floor(safeTotal * cfg.coinReturnFixedPct + 1e-9))
   );
 
   return {
-    rawMinCoins,
-    rawMaxCoins,
-    minCoins: rawMinCoins,
-    maxCoins: rawMaxCoins,
+    rawMinCoins: fixedCoins,
+    rawMaxCoins: fixedCoins,
+    minCoins: fixedCoins,
+    maxCoins: fixedCoins,
+    fixedCoins,
     maxPerSend,
     charm,
     coinReturnEligible: true,
@@ -525,14 +525,10 @@ export function formatReceiverGetsRangeText(
   unitPrice?: number
 ): string {
   const bounds = calculateGiftReturnBounds(totalPrice, unitPrice);
-  if (!bounds.coinReturnEligible || bounds.maxCoins <= 0) {
+  if (!bounds.coinReturnEligible || bounds.fixedCoins <= 0) {
     return `Charm +${bounds.charm.toLocaleString()} · 0 RIVO Coins`;
   }
-  const coinsLabel =
-    bounds.minCoins === bounds.maxCoins
-      ? bounds.maxCoins.toLocaleString()
-      : `${bounds.minCoins.toLocaleString()}–${bounds.maxCoins.toLocaleString()}`;
-  return `Charm +${bounds.charm.toLocaleString()} & RIVO Coins ${coinsLabel}`;
+  return `Charm +${bounds.charm.toLocaleString()} & RIVO Coins +${bounds.fixedCoins.toLocaleString()}`;
 }
 
 export function getCoinsPerInr(pack: Pick<RechargeCoinPack, 'coins' | 'priceInr'>): number {
