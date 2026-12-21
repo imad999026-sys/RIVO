@@ -29,6 +29,17 @@ import {
   stopPerfMonitor,
 } from './server/perfMonitor.ts';
 import { clusterBus } from './server/clusterBus.ts';
+import {
+  MigrationServiceError,
+  applyMigrationTransactional,
+  createVerifiedJsonBackup,
+  getAdminMigrationStatus,
+  isAdminMigrationEndpointEnabled,
+  readVerifiedBackupForDownload,
+  runMigrationDryRun,
+  sanitizeMigrationError,
+  verifyMigrationParity,
+} from './server/postgresMigrationService.ts';
 
 import {
   requireAuth,
@@ -1021,10 +1032,12 @@ export function createRivoApiApp(): express.Express {
       status: overallReady ? 'ready' : dbBlocksReadiness ? 'database_unavailable' : 'initializing',
       ready: overallReady,
       storageMode: dbHealth.connected ? 'postgres' : 'local-json',
+      fallbackActive: !dbHealth.connected && storeReady,
       database: {
         configured: dbHealth.configured,
         connected: dbHealth.connected,
         state: dbHealth.state,
+        reason: dbHealth.connected ? null : dbHealth.reason,
         migrationApplied: dbHealth.migrationApplied,
         latencyMs: dbHealth.latencyMs,
       },
@@ -1053,10 +1066,12 @@ export function createRivoApiApp(): express.Express {
       service: 'RIVO',
       runtime: isServerlessRuntime() ? 'vercel-serverless' : 'node-express',
       storageMode: dbHealth.connected ? 'postgres' : 'local-json',
+      fallbackActive: !dbHealth.connected,
       database: {
         configured: dbHealth.configured,
         connected: dbHealth.connected,
         state: dbHealth.state,
+        reason: dbHealth.connected ? null : dbHealth.reason,
         migrationApplied: dbHealth.migrationApplied,
         latencyMs: dbHealth.latencyMs,
       },
@@ -1099,6 +1114,274 @@ export function createRivoApiApp(): express.Express {
         migration,
         timestamp: new Date().toISOString(),
       });
+    }
+  );
+
+  // Strictly locked SUPER_ADMIN one-time PostgreSQL migration workflow (disabled by default)
+  const adminMigrationLimiter = createRateLimiter(10, 60_000, 'admin-migration');
+  const requireMigrationEndpointEnabled = (
+    _req: AuthedRequest,
+    res: express.Response,
+    next: express.NextFunction
+  ) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!isAdminMigrationEndpointEnabled()) {
+      res.status(403).json({
+        code: 'MIGRATION_ENDPOINT_DISABLED',
+        error:
+          'Admin migration endpoints are disabled by default for safety. Set ENABLE_ADMIN_MIGRATION_ENDPOINT=true temporarily on Render to run migration.',
+      });
+      return;
+    }
+    next();
+  };
+
+  app.get(
+    '/api/admin/migrations/status',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN']),
+    adminMigrationLimiter,
+    async (_req: AuthedRequest, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      try {
+        const status = await getAdminMigrationStatus();
+        res.json(status);
+      } catch (err) {
+        res.status(500).json({ error: sanitizeMigrationError(err) });
+      }
+    }
+  );
+
+  app.post(
+    '/api/admin/migrations/backup',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN']),
+    adminMigrationLimiter,
+    requireMigrationEndpointEnabled,
+    (req: AuthedRequest, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      try {
+        const result = createVerifiedJsonBackup(req.authUser?.uid || null);
+        appendAuditLog({
+          actorUid: req.authUser?.uid || 'unknown',
+          actorEmail: req.authUser?.email || 'unknown',
+          actorRole: req.adminRole || 'SUPER_ADMIN',
+          action: 'DB_MIGRATION_BACKUP_VERIFIED',
+          targetType: 'POSTGRES_MIGRATION',
+          targetId: result.plan.migrationId,
+          details: {
+            backupFileName: result.backupFileName,
+            sha256Prefix: result.sha256.slice(0, 16),
+            users: result.plan.counts.users,
+            wallets: result.plan.counts.wallets,
+            totalWalletCoins: result.plan.totalWalletCoins,
+          },
+        });
+        console.log(
+          `[RIVO MIGRATION] BACKUP verified by ${req.authUser?.uid}: file=${result.backupFileName} sha256=${result.sha256.slice(0, 16)} coins=${result.plan.totalWalletCoins}`
+        );
+        res.json(result);
+      } catch (err) {
+        if (err instanceof MigrationServiceError) {
+          res.status(err.status).json({ code: err.code, error: err.message });
+          return;
+        }
+        res.status(500).json({ error: sanitizeMigrationError(err) });
+      }
+    }
+  );
+
+  app.get(
+    '/api/admin/migrations/backup/:backupFileName',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN']),
+    adminMigrationLimiter,
+    requireMigrationEndpointEnabled,
+    (req: AuthedRequest, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      try {
+        const result = readVerifiedBackupForDownload(
+          String(req.params.backupFileName || ''),
+          req.authUser?.uid || null
+        );
+        appendAuditLog({
+          actorUid: req.authUser?.uid || 'unknown',
+          actorEmail: req.authUser?.email || 'unknown',
+          actorRole: req.adminRole || 'SUPER_ADMIN',
+          action: 'DB_MIGRATION_BACKUP_DOWNLOADED',
+          targetType: 'POSTGRES_MIGRATION',
+          targetId: '002_rivo_json_to_postgres_v1',
+          details: {
+            backupFileName: result.fileName,
+            sha256Prefix: result.sha256.slice(0, 16),
+            sizeBytes: result.sizeBytes,
+          },
+        });
+        console.log(
+          `[RIVO MIGRATION] BACKUP downloaded by ${req.authUser?.uid}: file=${result.fileName} sha256=${result.sha256.slice(0, 16)}`
+        );
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Content-Disposition', `attachment; filename="${result.fileName}"`);
+        res.setHeader('X-Backup-Sha256', result.sha256);
+        res.setHeader('X-Backup-Download-Receipt', result.downloadReceipt);
+        res.setHeader('Access-Control-Expose-Headers', 'X-Backup-Sha256, X-Backup-Download-Receipt, Content-Disposition');
+        res.send(result.buffer);
+      } catch (err) {
+        if (err instanceof MigrationServiceError) {
+          res.status(err.status).json({ code: err.code, error: err.message });
+          return;
+        }
+        res.status(500).json({ error: sanitizeMigrationError(err) });
+      }
+    }
+  );
+
+  app.post(
+    '/api/admin/migrations/dry-run',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN']),
+    adminMigrationLimiter,
+    requireMigrationEndpointEnabled,
+    (req: AuthedRequest, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      try {
+        const result = runMigrationDryRun(req.authUser?.uid || null);
+        appendAuditLog({
+          actorUid: req.authUser?.uid || 'unknown',
+          actorEmail: req.authUser?.email || 'unknown',
+          actorRole: req.adminRole || 'SUPER_ADMIN',
+          action: 'DB_MIGRATION_DRY_RUN',
+          targetType: 'POSTGRES_MIGRATION',
+          targetId: result.plan.migrationId,
+          details: {
+            backupFileName: result.backupFileName,
+            sha256Prefix: result.sha256.slice(0, 16),
+            valid: result.plan.valid,
+            users: result.plan.counts.users,
+            totalWalletCoins: result.plan.totalWalletCoins,
+          },
+        });
+        console.log(
+          `[RIVO MIGRATION] DRY-RUN by ${req.authUser?.uid}: valid=${result.plan.valid} file=${result.backupFileName} sha256=${result.sha256.slice(0, 16)} coins=${result.plan.totalWalletCoins}`
+        );
+        res.status(result.plan.valid ? 200 : 422).json(result);
+      } catch (err) {
+        if (err instanceof MigrationServiceError) {
+          res.status(err.status).json({ code: err.code, error: err.message });
+          return;
+        }
+        res.status(500).json({ error: sanitizeMigrationError(err) });
+      }
+    }
+  );
+
+  app.post(
+    '/api/admin/migrations/apply',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN']),
+    adminMigrationLimiter,
+    requireMigrationEndpointEnabled,
+    async (req: AuthedRequest, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      const confirm = typeof req.body?.confirm === 'string' ? req.body.confirm.trim() : '';
+      const dryRunSha256 =
+        typeof req.body?.dryRunSha256 === 'string' ? req.body.dryRunSha256.trim() : '';
+      const backupFileName =
+        typeof req.body?.backupFileName === 'string' && req.body.backupFileName.trim()
+          ? req.body.backupFileName.trim()
+          : undefined;
+      const backupDownloadReceipt =
+        typeof req.body?.backupDownloadReceipt === 'string' && req.body.backupDownloadReceipt.trim()
+          ? req.body.backupDownloadReceipt.trim()
+          : undefined;
+      try {
+        const result = await applyMigrationTransactional({
+          confirm,
+          dryRunSha256,
+          backupFileName,
+          backupDownloadReceipt,
+          actorUid: req.authUser?.uid || null,
+        });
+        appendAuditLog({
+          actorUid: req.authUser?.uid || 'unknown',
+          actorEmail: req.authUser?.email || 'unknown',
+          actorRole: req.adminRole || 'SUPER_ADMIN',
+          action: `DB_MIGRATION_${result.status}`,
+          targetType: 'POSTGRES_MIGRATION',
+          targetId: result.migrationId,
+          details: {
+            backupFileName: result.backupFileName,
+            sha256Prefix: result.sourceSha256.slice(0, 16),
+            expectedCoins: result.expectedCoins,
+            status: result.status,
+          },
+        });
+        console.log(
+          `[RIVO MIGRATION] APPLY ${result.status} by ${req.authUser?.uid}: file=${result.backupFileName} sha256=${result.sourceSha256.slice(0, 16)} coins=${result.expectedCoins}`
+        );
+        res.json(result);
+      } catch (err) {
+        appendAuditLog({
+          actorUid: req.authUser?.uid || 'unknown',
+          actorEmail: req.authUser?.email || 'unknown',
+          actorRole: req.adminRole || 'SUPER_ADMIN',
+          action: 'DB_MIGRATION_FAILED_ROLLED_BACK',
+          targetType: 'POSTGRES_MIGRATION',
+          targetId: '002_rivo_json_to_postgres_v1',
+          details: {
+            error: sanitizeMigrationError(err),
+          },
+        });
+        console.error(
+          `[RIVO MIGRATION] APPLY FAILED by ${req.authUser?.uid}: ${sanitizeMigrationError(err)}`
+        );
+        if (err instanceof MigrationServiceError) {
+          res.status(err.status).json({ code: err.code, error: err.message });
+          return;
+        }
+        res.status(500).json({ error: sanitizeMigrationError(err) });
+      }
+    }
+  );
+
+  app.post(
+    '/api/admin/migrations/verify',
+    requireAuth,
+    requireAdminRole(['SUPER_ADMIN']),
+    adminMigrationLimiter,
+    requireMigrationEndpointEnabled,
+    async (req: AuthedRequest, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      const backupFileName =
+        typeof req.body?.backupFileName === 'string' && req.body.backupFileName.trim()
+          ? req.body.backupFileName.trim()
+          : undefined;
+      try {
+        const result = await verifyMigrationParity({
+          backupFileName,
+          actorUid: req.authUser?.uid || null,
+        });
+        appendAuditLog({
+          actorUid: req.authUser?.uid || 'unknown',
+          actorEmail: req.authUser?.email || 'unknown',
+          actorRole: req.adminRole || 'SUPER_ADMIN',
+          action: `DB_MIGRATION_VERIFY_${result.status}`,
+          targetType: 'POSTGRES_MIGRATION',
+          targetId: result.migrationId,
+          details: {
+            status: result.status,
+            mismatchCount: result.mismatches.length,
+            expectedCoins: result.expectedCoins,
+          },
+        });
+        res.status(result.status === 'VERIFIED_PARITY' ? 200 : result.status === 'NOT_CONNECTED' ? 503 : 409).json(result);
+      } catch (err) {
+        if (err instanceof MigrationServiceError) {
+          res.status(err.status).json({ code: err.code, error: err.message });
+          return;
+        }
+        res.status(500).json({ error: sanitizeMigrationError(err) });
+      }
     }
   );
 
@@ -17353,6 +17636,20 @@ export class ErrorOverlay extends HTMLElement {}
         console.log(
           `[RIVO INFRA] PostgreSQL=${dbStatus.state} (connected=${dbStatus.connected}, migrationApplied=${dbStatus.migrationApplied}) | Redis=${redisStatus.state} (connected=${redisStatus.connected}, mode=${redisStatus.mode})`
         );
+        if (dbStatus.state === 'DRIVER_MISSING') {
+          console.error(
+            `[RIVO PG] DRIVER_MISSING: DATABASE_URL/SQL_* is set, but the "pg" package is missing. Run "npm install" so PostgreSQL can connect. Reason: ${dbStatus.reason || 'missing pg driver'}`
+          );
+        } else if (dbStatus.state === 'CONNECTION_FAILED') {
+          console.error(
+            `[RIVO PG] CONNECTION_FAILED: Unable to connect to PostgreSQL. Serving in degraded local-json mode. Reason: ${dbStatus.reason || 'connection error'}`
+          );
+        }
+        if (dbStatus.configured && !dbStatus.connected) {
+          console.warn(
+            '[RIVO INFRA] Active storage fallback: local-json (data/rivo-store.json). Do not scale Render beyond 1 instance.'
+          );
+        }
       });
     }
   });

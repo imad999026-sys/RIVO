@@ -2,12 +2,84 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
-import {defineConfig} from 'vite';
+import {defineConfig, loadEnv} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
-export default defineConfig(() => {
+const RIVO_FRONTEND_ORIGIN = 'https://rivo-app-r7bg.onrender.com';
+const RIVO_BACKEND_ORIGIN_EXAMPLE = 'https://rivo-1-gs24.onrender.com';
+
+export default defineConfig(({mode}) => {
+  const env = loadEnv(mode, process.cwd(), 'VITE_');
+  const rawApiUrl = String(process.env.VITE_API_URL ?? env.VITE_API_URL ?? '').trim();
+  const isExternalProdBuild =
+    process.env.RENDER === 'true' ||
+    Boolean(process.env.RENDER_SERVICE_ID) ||
+    Boolean(process.env.RENDER_EXTERNAL_URL) ||
+    process.env.VERCEL === '1' ||
+    process.env.REQUIRE_VITE_API_URL === 'true';
+
+  const validateViteApiUrlPlugin = {
+    name: 'validate-rivo-api-url',
+    apply: 'build' as const,
+    configResolved() {
+      if (!rawApiUrl) {
+        if (isExternalProdBuild) {
+          throw new Error(
+            `[RIVO build guard] VITE_API_URL is required for Render/external production builds (expected ${RIVO_BACKEND_ORIGIN_EXAMPLE}).`
+          );
+        }
+        return;
+      }
+
+      let parsed: URL;
+      try {
+        parsed = new URL(rawApiUrl);
+      } catch {
+        throw new Error(
+          `[RIVO build guard] Invalid VITE_API_URL "${rawApiUrl}". Expected an absolute origin like ${RIVO_BACKEND_ORIGIN_EXAMPLE}.`
+        );
+      }
+
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+        throw new Error(
+          `[RIVO build guard] Invalid VITE_API_URL protocol "${parsed.protocol}". Expected https://.`
+        );
+      }
+
+      if (parsed.username || parsed.password) {
+        throw new Error('[RIVO build guard] VITE_API_URL must not contain credentials.');
+      }
+
+      if ((parsed.pathname && parsed.pathname !== '/') || parsed.search || parsed.hash) {
+        throw new Error(
+          `[RIVO build guard] VITE_API_URL must be an origin without path, query, or hash (got "${rawApiUrl}").`
+        );
+      }
+
+      if (parsed.origin.toLowerCase() === RIVO_FRONTEND_ORIGIN) {
+        throw new Error(
+          `[RIVO build guard] VITE_API_URL must point to the backend API (${RIVO_BACKEND_ORIGIN_EXAMPLE}), not the frontend origin (${RIVO_FRONTEND_ORIGIN}).`
+        );
+      }
+
+      if (
+        isExternalProdBuild &&
+        parsed.protocol !== 'https:' &&
+        parsed.hostname !== 'localhost' &&
+        parsed.hostname !== '127.0.0.1'
+      ) {
+        throw new Error(
+          `[RIVO build guard] VITE_API_URL must use https:// in production builds (got "${parsed.origin}").`
+        );
+      }
+
+      console.log(`[RIVO build guard] VITE_API_URL verified: ${parsed.origin}`);
+    },
+  };
+
   return {
     plugins: [
+      validateViteApiUrlPlugin,
       react(),
       tailwindcss(),
       VitePWA({

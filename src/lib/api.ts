@@ -1,6 +1,11 @@
 import { auth } from './firebase';
 import { logDebugError, type ErrorChannel } from './debugLog';
-import { APP_RUNTIME_CONFIG } from '../config/appRuntimeConfig';
+import {
+  APP_RUNTIME_CONFIG,
+  RIVO_PRODUCTION_BACKEND_ORIGIN,
+  RIVO_PRODUCTION_FRONTEND_ORIGIN,
+  type AppEnvironmentName,
+} from '../config/appRuntimeConfig';
 import { SESSION_REPLACED_MESSAGE } from '../config/authSessionConfig';
 
 export interface RivoApiError extends Error {
@@ -31,11 +36,103 @@ export function inferEndpointChannel(endpoint: string): ErrorChannel {
   return 'api';
 }
 
-export function resolveApiUrl(endpoint: string): string {
+export function resolveApiUrl(
+  endpoint: string,
+  options?: {
+    apiBaseUrl?: string;
+    environmentName?: AppEnvironmentName;
+  }
+): string {
   if (/^https?:\/\//i.test(endpoint)) return endpoint;
-  const base = APP_RUNTIME_CONFIG.apiBaseUrl;
-  if (!base) return endpoint;
-  return `${base}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
+  const normalizedEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
+  const base = (
+    options?.apiBaseUrl !== undefined ? options.apiBaseUrl : APP_RUNTIME_CONFIG.apiBaseUrl
+  )
+    .trim()
+    .replace(/\/+$/, '');
+  const envName = options?.environmentName ?? APP_RUNTIME_CONFIG.environmentName;
+
+  if (!base) {
+    if (envName === 'production') {
+      throw new Error(
+        `VITE_API_URL is not configured for production API requests (refusing to request ${normalizedEndpoint} from the frontend origin; expected ${RIVO_PRODUCTION_BACKEND_ORIGIN}).`
+      );
+    }
+    return normalizedEndpoint;
+  }
+
+  try {
+    const parsedOrigin = new URL(base).origin.toLowerCase();
+    if (parsedOrigin === RIVO_PRODUCTION_FRONTEND_ORIGIN) {
+      throw new Error(
+        `VITE_API_URL must point to the backend API (${RIVO_PRODUCTION_BACKEND_ORIGIN}), not the frontend origin (${RIVO_PRODUCTION_FRONTEND_ORIGIN}).`
+      );
+    }
+  } catch (err: any) {
+    if (err?.message?.includes('VITE_API_URL')) throw err;
+    throw new Error(`Invalid VITE_API_URL "${base}".`);
+  }
+
+  return `${base}${normalizedEndpoint}`;
+}
+
+export function resolveWebSocketUrl(options?: {
+  wsBaseUrl?: string;
+  apiBaseUrl?: string;
+  environmentName?: AppEnvironmentName;
+}): string {
+  const explicitWs = (
+    options?.wsBaseUrl !== undefined ? options.wsBaseUrl : APP_RUNTIME_CONFIG.wsBaseUrl
+  )
+    .trim()
+    .replace(/\/+$/, '');
+  const base = (
+    options?.apiBaseUrl !== undefined ? options.apiBaseUrl : APP_RUNTIME_CONFIG.apiBaseUrl
+  )
+    .trim()
+    .replace(/\/+$/, '');
+  const envName = options?.environmentName ?? APP_RUNTIME_CONFIG.environmentName;
+
+  const ensureNotFrontendOrigin = (rawUrl: string) => {
+    try {
+      const normalized = rawUrl.replace(/^ws/i, 'http');
+      const origin = new URL(normalized).origin.toLowerCase();
+      if (origin === RIVO_PRODUCTION_FRONTEND_ORIGIN) {
+        throw new Error(
+          `WebSocket URL must point to the backend (${RIVO_PRODUCTION_BACKEND_ORIGIN}), not the frontend origin (${RIVO_PRODUCTION_FRONTEND_ORIGIN}).`
+        );
+      }
+    } catch (err: any) {
+      if (err?.message?.includes('WebSocket URL must point')) throw err;
+      throw new Error(`Invalid WebSocket URL "${rawUrl}".`);
+    }
+  };
+
+  if (explicitWs) {
+    ensureNotFrontendOrigin(explicitWs);
+    if (/^wss?:\/\//i.test(explicitWs)) {
+      return explicitWs.endsWith('/ws') ? explicitWs : `${explicitWs}/ws`;
+    }
+    if (/^https?:\/\//i.test(explicitWs)) {
+      const wsBase = explicitWs.replace(/^http/i, 'ws');
+      return wsBase.endsWith('/ws') ? wsBase : `${wsBase}/ws`;
+    }
+    throw new Error(`Invalid VITE_WS_URL "${explicitWs}".`);
+  }
+
+  if (base && /^https?:\/\//i.test(base)) {
+    ensureNotFrontendOrigin(base);
+    return `${base.replace(/^http/i, 'ws')}/ws`;
+  }
+
+  if (envName === 'production') {
+    throw new Error(
+      `VITE_API_URL is not configured for production WebSocket requests (expected ${RIVO_PRODUCTION_BACKEND_ORIGIN}).`
+    );
+  }
+
+  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${protocol}//${window.location.host}/ws`;
 }
 
 const DEVICE_TOKEN_STORAGE_KEY = 'rivo_signed_device_token';
@@ -306,7 +403,20 @@ export interface ServerHealthCheckResult {
  * Technical failure details are routed exclusively to the Debug log.
  */
 export async function checkServerHealth(timeoutMs = 7000): Promise<ServerHealthCheckResult> {
-  const healthUrl = resolveApiUrl('/api/health');
+  let healthUrl: string;
+  try {
+    healthUrl = resolveApiUrl('/api/health');
+  } catch (err: any) {
+    logDebugError({
+      channel: 'config',
+      screen: 'Startup Health Check',
+      method: 'GET',
+      url: '/api/health',
+      status: 0,
+      message: err?.message || 'VITE_API_URL is missing in production.',
+    });
+    return { ok: false, status: 0, detail: 'missing_vite_api_url' };
+  }
 
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     logDebugError({
@@ -347,7 +457,7 @@ export async function checkServerHealth(timeoutMs = 7000): Promise<ServerHealthC
         status: res.status,
         responseBody: trimmed.slice(0, 600),
         message: isHtml
-          ? `GET /api/health returned HTML instead of JSON (HTTP ${res.status}). Check Vercel /api functions or VITE_API_BASE_URL.`
+          ? `GET /api/health returned HTML instead of JSON (HTTP ${res.status}). Check VITE_API_URL configuration.`
           : `GET /api/health failed with HTTP ${res.status}.`,
       });
       return { ok: false, status: res.status, detail: isHtml ? 'html_response' : `http_${res.status}` };
@@ -360,7 +470,12 @@ export async function checkServerHealth(timeoutMs = 7000): Promise<ServerHealthC
       data = {};
     }
 
-    if (data?.status !== 'ok') {
+    const isDegradedFallback =
+      data?.status === 'degraded' &&
+      data?.storageMode === 'local-json' &&
+      data?.service === 'RIVO';
+
+    if (data?.status !== 'ok' && !isDegradedFallback) {
       logDebugError({
         channel: 'api',
         screen: 'Startup Health Check',
@@ -371,6 +486,19 @@ export async function checkServerHealth(timeoutMs = 7000): Promise<ServerHealthC
         message: 'GET /api/health returned unexpected JSON payload.',
       });
       return { ok: false, status: res.status, detail: 'invalid_payload' };
+    }
+
+    if (isDegradedFallback) {
+      logDebugError({
+        channel: 'api',
+        screen: 'Startup Health Check',
+        method: 'GET',
+        url: healthUrl,
+        status: res.status,
+        responseBody: trimmed.slice(0, 600),
+        message: `Backend reachable in degraded local-json mode (database state: ${data?.database?.state || 'unknown'}).`,
+      });
+      return { ok: true, status: res.status, detail: 'degraded_local_json' };
     }
 
     return { ok: true, status: res.status };
@@ -578,7 +706,7 @@ export async function apiRequest<T = any>(
           method,
           status: missingErr.status,
           responseBody: responseBodySnippet,
-          message: `API endpoint ${endpoint} returned HTML instead of JSON (check Vercel /api functions or VITE_API_BASE_URL).`,
+          message: `API endpoint ${endpoint} returned HTML instead of JSON (check VITE_API_URL configuration).`,
         });
         throw missingErr;
       }
@@ -744,21 +872,18 @@ export class RivoRealtimeClient {
     }
     this.closedManually = false;
     let url: string;
-    const explicitWs = APP_RUNTIME_CONFIG.wsBaseUrl;
-    const base = APP_RUNTIME_CONFIG.apiBaseUrl;
-    if (explicitWs) {
-      if (/^wss?:\/\//i.test(explicitWs)) {
-        url = explicitWs.endsWith('/ws') ? explicitWs : `${explicitWs}/ws`;
-      } else if (/^https?:\/\//i.test(explicitWs)) {
-        url = `${explicitWs.replace(/^http/i, 'ws')}/ws`;
-      } else {
-        url = explicitWs;
-      }
-    } else if (base && /^https?:\/\//i.test(base)) {
-      url = `${base.replace(/^http/i, 'ws')}/ws`;
-    } else {
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      url = `${protocol}//${window.location.host}/ws`;
+    try {
+      url = resolveWebSocketUrl();
+    } catch (err: any) {
+      this.lastWsError = err?.message || 'WebSocket URL configuration error';
+      logDebugError({
+        channel: 'config',
+        screen: 'Realtime WebSocket',
+        url: '/ws',
+        status: 0,
+        message: this.lastWsError || 'Invalid WebSocket URL',
+      });
+      return;
     }
     this.lastWsUrl = url;
     const ws = new WebSocket(url);

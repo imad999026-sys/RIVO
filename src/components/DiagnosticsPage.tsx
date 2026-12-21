@@ -216,7 +216,7 @@ export function DiagnosticsPage({ onExit }: { onExit: () => void }) {
           });
         } else {
           const detail = ct.includes('text/html')
-            ? 'Returned HTML instead of JSON (static host without /api backend or VITE_API_BASE_URL)'
+            ? 'Returned HTML instead of JSON (static host without /api backend or VITE_API_URL)'
             : `HTTP ${res.status}`;
           logDebugError({
             channel: 'api',

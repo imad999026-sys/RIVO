@@ -141,22 +141,40 @@ function buildPlan(store, sha256) {
 }
 
 function getPgConfigFromEnv() {
+  const sslEnv = String(process.env.SQL_SSL || 'true').trim().toLowerCase();
+  const useSsl = sslEnv !== 'false' && sslEnv !== '0';
+  const sslRejectUnauth =
+    String(process.env.SQL_SSL_REJECT_UNAUTHORIZED || 'false').trim().toLowerCase() === 'true';
+  const ssl = useSsl ? { rejectUnauthorized: sslRejectUnauth } : false;
+
+  const databaseUrl = String(process.env.DATABASE_URL || '').trim();
+  if (databaseUrl) {
+    return {
+      connectionString: databaseUrl,
+      ssl,
+      max: 10,
+      idleTimeoutMillis: 30_000,
+      connectionTimeoutMillis: 10_000,
+    };
+  }
+
   const host = String(process.env.SQL_HOST || '').trim();
   const database = String(process.env.SQL_DB_NAME || '').trim();
   const user = String(process.env.SQL_USER || '').trim();
   const password = String(process.env.SQL_PASSWORD || '');
   const port = Number(process.env.SQL_PORT || 5432);
-  const useSsl = String(process.env.SQL_SSL || 'true').toLowerCase() !== 'false';
   if (!host || !database || !user || !password) {
-    throw new Error('Missing required PostgreSQL env vars: SQL_HOST, SQL_DB_NAME, SQL_USER, SQL_PASSWORD');
+    throw new Error(
+      'Missing required PostgreSQL env vars: set DATABASE_URL or all of SQL_HOST, SQL_DB_NAME, SQL_USER, SQL_PASSWORD'
+    );
   }
   return {
     host,
-    port,
+    port: Number.isFinite(port) && port > 0 ? port : 5432,
     database,
     user,
     password,
-    ssl: useSsl ? { rejectUnauthorized: false } : false,
+    ssl,
     max: 10,
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 10_000,
@@ -287,10 +305,10 @@ async function applyMigrationToPostgres(store, plan) {
           Math.round(Number(entry.amount ?? entry.delta ?? 0)),
           Math.max(0, Math.round(Number(entry.balanceBefore ?? 0))),
           Math.max(0, Math.round(Number(entry.balanceAfter ?? 0))),
-          entry.referenceId || null,
+          entry.reference || entry.referenceId || null,
           entry.idempotencyKey || null,
           JSON.stringify(entry),
-          toIsoOrNow(entry.createdAt),
+          toIsoOrNow(entry.time || entry.createdAt),
         ]
       );
     }

@@ -15,7 +15,7 @@ import {
   Upload,
   XCircle,
 } from 'lucide-react';
-import { apiRequest } from '../lib/api';
+import { apiRequest, resolveApiUrl } from '../lib/api';
 import { auth } from '../lib/firebase';
 import { COMMUNITY_GIFT_CONFIG } from '../config/communityGiftsConfig';
 import {
@@ -109,7 +109,7 @@ async function uploadFileViaSignedUrl(kind: 'preview' | 'animation', file: File)
 
   // 2) PUT raw binary directly to the signed URL
   const idToken = await user.getIdToken();
-  const putRes = await fetch(ticket.uploadUrl, {
+  const putRes = await fetch(resolveApiUrl(ticket.uploadUrl), {
     method: 'PUT',
     headers: {
       Authorization: `Bearer ${idToken}`,

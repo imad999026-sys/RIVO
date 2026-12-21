@@ -56,9 +56,85 @@ export function detectEnvironmentName(): AppEnvironmentName {
   return 'production';
 }
 
-export function getApiBaseUrl(): string {
-  const configured = readEnvString('VITE_API_BASE_URL').replace(/\/+$/, '');
-  return configured;
+export const RIVO_PRODUCTION_FRONTEND_ORIGIN = 'https://rivo-app-r7bg.onrender.com';
+export const RIVO_PRODUCTION_BACKEND_ORIGIN = 'https://rivo-1-gs24.onrender.com';
+
+export function normalizeAndValidateApiBaseUrl(
+  rawValue: string,
+  options?: {
+    isProductionRuntime?: boolean;
+    frontendOrigin?: string;
+  }
+): string {
+  const trimmed = String(rawValue || '').trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(
+      `Invalid VITE_API_URL "${trimmed}". Expected an absolute backend origin such as ${RIVO_PRODUCTION_BACKEND_ORIGIN}.`
+    );
+  }
+
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error(
+      `Invalid VITE_API_URL protocol "${parsed.protocol}". Expected https:// (or http:// for local development).`
+    );
+  }
+
+  if (parsed.username || parsed.password) {
+    throw new Error('VITE_API_URL must not contain embedded credentials.');
+  }
+
+  if ((parsed.pathname && parsed.pathname !== '/') || parsed.search || parsed.hash) {
+    throw new Error(
+      `VITE_API_URL must be an origin without path, query, or hash (got "${trimmed}").`
+    );
+  }
+
+  const normalizedOrigin = parsed.origin.toLowerCase();
+  const forbiddenOrigins = new Set([RIVO_PRODUCTION_FRONTEND_ORIGIN]);
+  if (options?.frontendOrigin) {
+    try {
+      forbiddenOrigins.add(new URL(options.frontendOrigin).origin.toLowerCase());
+    } catch {
+      // ignore unparseable override
+    }
+  }
+
+  if (forbiddenOrigins.has(normalizedOrigin)) {
+    throw new Error(
+      `VITE_API_URL must point to the backend API (${RIVO_PRODUCTION_BACKEND_ORIGIN}), not the frontend origin (${parsed.origin}).`
+    );
+  }
+
+  const isLoopback =
+    parsed.hostname === 'localhost' ||
+    parsed.hostname === '127.0.0.1' ||
+    parsed.hostname === '::1';
+
+  if (options?.isProductionRuntime && parsed.protocol !== 'https:' && !isLoopback) {
+    throw new Error(`VITE_API_URL must use https:// in production (got "${parsed.origin}").`);
+  }
+
+  return parsed.origin;
+}
+
+export function getApiBaseUrl(override?: string): string {
+  const raw = typeof override === 'string' ? override : readEnvString('VITE_API_URL');
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  const envName = detectEnvironmentName();
+  const browserOrigin =
+    typeof window !== 'undefined' && envName === 'production'
+      ? window.location.origin
+      : undefined;
+  return normalizeAndValidateApiBaseUrl(trimmed, {
+    isProductionRuntime: envName === 'production',
+    frontendOrigin: browserOrigin,
+  });
 }
 
 export function getWsBaseUrl(): string {
@@ -107,13 +183,37 @@ export function resolveRuntimeConfig(
     .filter((f) => !f.value || /^MY_|^PLACEHOLDER|^remixed-project-id$/i.test(f.value))
     .map((f) => f.envName);
 
+  const environmentName = detectEnvironmentName();
+  let apiBaseUrl = '';
+  try {
+    apiBaseUrl = getApiBaseUrl(
+      overrides && typeof overrides.VITE_API_URL === 'string'
+        ? overrides.VITE_API_URL
+        : undefined
+    );
+  } catch (err: any) {
+    logDebugError({
+      channel: 'config',
+      screen: 'App Config',
+      message: err?.message || 'Invalid VITE_API_URL configuration.',
+    });
+  }
+
+  if (environmentName === 'production' && !apiBaseUrl) {
+    logDebugError({
+      channel: 'config',
+      screen: 'App Config',
+      message: `VITE_API_URL is missing or invalid in production (expected ${RIVO_PRODUCTION_BACKEND_ORIGIN}). Refusing to fall back to the frontend origin.`,
+    });
+  }
+
   const result: RuntimeConfigValidationResult = {
     ok: missingVars.length === 0,
     missingVars,
     config,
-    apiBaseUrl: getApiBaseUrl(),
+    apiBaseUrl,
     wsBaseUrl: getWsBaseUrl(),
-    environmentName: detectEnvironmentName(),
+    environmentName,
   };
 
   if (!result.ok) {

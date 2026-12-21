@@ -6,3 +6,13 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Never commit live runtime user data, backups, manifests, or recovery snapshots
+data/*
+!data/.gitkeep
+data/backups/
+data/rivo-store.json
+data/rivo-store.json.*
+*.recovery-*.bak
+*.rivo-store*.tmp
+

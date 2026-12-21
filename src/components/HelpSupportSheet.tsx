@@ -20,7 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { auth } from '../lib/firebase';
-import { apiRequest, rivoSocket } from '../lib/api';
+import { apiRequest, resolveApiUrl, rivoSocket } from '../lib/api';
 import type {
   SupportTicketCategory,
   SupportTicketRecord,
@@ -267,7 +267,7 @@ export function ProtectedSupportImage({
     const load = async () => {
       try {
         const token = auth.currentUser ? await auth.currentUser.getIdToken() : '';
-        const res = await fetch(url, {
+        const res = await fetch(resolveApiUrl(url), {
           headers: token ? { Authorization: `Bearer ${token}` } : {},
         });
         if (!res.ok) throw new Error('Unable to load attachment');
